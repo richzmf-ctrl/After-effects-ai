@@ -103,13 +103,15 @@ public enum MatchScorer {
         add("color", "Color", col?.0, 2, col?.1 ?? 0, "Exposure, contrast, balance and palette per clip")
 
         if let beats = a.audio?.beats, beats.count >= 4, !ca.isEmpty {
-            func onBeat(_ c: [Double]) -> Double {
+            // Each edit is judged against its own soundtrack, which may be a different song.
+            let own = b.audio?.beats ?? []
+            func onBeat(_ c: [Double], _ beats: [Double]) -> Double {
                 guard !c.isEmpty else { return 0 }
                 return Double(c.filter { t in beats.contains { abs($0 - t) < 0.07 } }.count) / Double(c.count)
             }
-            let ra = onBeat(ca), rb = onBeat(cb)
+            let ra = onBeat(ca, beats), rb = onBeat(cb, own)
             add("beats", "Beat alignment", 1 - abs(ra - rb), 1.5, a.audio!.bpmConfidence,
-                "\(Int(ra * 100))% of reference cuts and \(Int(rb * 100))% of yours land on a beat")
+                "\(Int(ra * 100))% of reference cuts and \(Int(rb * 100))% of yours land on a beat" + (own.isEmpty ? " (no beat found in your soundtrack)" : ""))
         } else { add("beats", "Beat alignment", nil, 1.5, 0, "No steady beat was found in the reference") }
 
         if a.texts.isEmpty { add("text", "Text placement", nil, 1, 0, "No text was detected in the reference") } else {

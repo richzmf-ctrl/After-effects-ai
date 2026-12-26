@@ -138,7 +138,7 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(p.main.durationFrames, 105); XCTAssertEqual(min(p.main.width, p.main.height), 1080)
 
         let r = try renderer()
-        let measured = try await AnalysisService.reconstruction(p, renderer: r) { _ in }
+        let measured = try await AnalysisService.reconstruction(p, package: folder, renderer: r) { _ in }
         XCTAssertEqual(measured.shots.map(\.startFrame), [0, 30, 60])
         let score = MatchScorer.compare(reference: bp, result: measured)
         print("MATCH", score.overall ?? -1, score.items.map { "\($0.title)=\($0.score.map { String(format: "%.2f", $0) } ?? "n/a")" })

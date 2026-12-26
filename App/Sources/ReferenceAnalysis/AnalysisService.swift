@@ -51,7 +51,7 @@ enum AnalysisService {
     }
 
     /// Measures a rendered reconstruction with the same analyser.
-    static func reconstruction(_ project: Project, renderer: CompositionRenderer, report: @escaping Report) async throws -> ReferenceBlueprint {
+    static func reconstruction(_ project: Project, package: URL, renderer: CompositionRenderer, report: @escaping Report) async throws -> ReferenceBlueprint {
         let c = project.main
         var session = ReferenceAnalysisSession(width: c.width, height: c.height, frameRate: c.frameRate)
         let s = RenderSettings(scale: 640 / Double(max(c.width, c.height)), motionBlurSamples: 6, opticalFlow: false)
@@ -62,7 +62,20 @@ enum AnalysisService {
             if let a = bytes.withUnsafeBytes({ AnalysisFrame(bgra: $0, bytesPerRow: f.texture.width * 4, width: f.texture.width, height: f.texture.height) }) { session.add(a) }
             if i % 5 == 0 { report(Progress(stage: "Measuring your edit", fraction: Double(i) / Double(c.durationFrames))) }
         }
-        var bp = session.finish(audio: project.blueprint?.audio)
+        // Beats come from the real mix, not from the reference.
+        let sources = try await AudioDecoder.sources(for: project, package: package)
+        var audio: AudioBlueprint?
+        if !sources.isEmpty {
+            let mixer = AudioMixer(project: project, sources: sources), total = Int(c.duration * AudioMixer.sampleRate)
+            var x: [Float] = []; x.reserveCapacity(total / 2 + 1)
+            for at in stride(from: 0, to: total, by: 48000) {
+                try Task.checkCancellation()
+                let b = mixer.render(c, from: at, count: min(48000, total - at))
+                for i in stride(from: 0, to: b.count - 1, by: 2) { x.append((b.left[i] + b.left[i + 1] + b.right[i] + b.right[i + 1]) * 0.25) }
+            }
+            audio = AudioAnalyzer.analyze(x, sampleRate: AudioMixer.sampleRate / 2)
+        }
+        var bp = session.finish(audio: audio)
         // Text layers are known exactly; no need to read them back from pixels.
         bp.texts = c.layers.compactMap { l in
             guard case .text(let t) = l.content, l.isVisible else { return nil }

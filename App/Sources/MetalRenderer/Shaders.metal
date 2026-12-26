@@ -316,7 +316,7 @@ FX(shake) {
 FX(glitch) {
     BOUNDS
     float amt = u.p[0], step_ = floor(u.time * max(u.p[2], 0.01));
-    float row = floor(uv.y * u.size.y / max(u.p[1], 1)), h = hash(float2(row, step_)), h2 = hash(float2(row * 3.1, step_ + 9));
+    float row = floor(uv.y * u.size.y / max(u.p[1], 1.0f)), h = hash(float2(row, step_)), h2 = hash(float2(row * 3.1, step_ + 9));
     float x = h > 1 - amt * 0.6 ? (h2 - 0.5) * 0.25 * amt : 0;
     float2 q = uv + float2(x, 0);
     float s = 0.012 * amt * (hash(float2(step_, 4)) > 0.4 ? 1 : 0.2);
@@ -412,7 +412,7 @@ FX(vignette) {
 FX(filmGrain) {
     BOUNDS
     float4 c = src.sample(linClamp, uv);
-    float2 q = floor(float2(gid) / max(u.p[1], 1)); float t = floor(u.time * 24);
+    float2 q = floor(float2(gid) / max(u.p[1], 1.0f)); float t = floor(u.time * 24);
     float n = hash(q + t * 7.13) + hash(q * 1.7 + t * 3.71) - 1;
     float l = luma(unpremul(c));
     dst.write(float4(max(c.rgb + n * u.p[0] * (1 - 0.6 * l) * c.a, 0), c.a), gid);

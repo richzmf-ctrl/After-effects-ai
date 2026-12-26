@@ -399,8 +399,8 @@ import ZMFCore
     func measureMatch() {
         guard let ref = project.blueprint else { error = "Analyze a reference first."; return }
         run("Measuring your edit") { [self] in
-            let p = project, r = report(), renderer = renderer
-            let result = try await Self.cancellable { try await AnalysisService.reconstruction(p, renderer: renderer, report: r) }
+            let p = project, r = report(), renderer = renderer, package = package
+            let result = try await Self.cancellable { try await AnalysisService.reconstruction(p, package: package, renderer: renderer, report: r) }
             measured = result
             matchReport = MatchScorer.compare(reference: ref, result: result)
         }

@@ -1,0 +1,76 @@
+name: ZMFMotionStudio
+options:
+  bundleIdPrefix: com.zmfstudios
+  deploymentTarget: { iOS: "17.0" }
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    # Set your team here or pass DEVELOPMENT_TEAM=XXXXXXXXXX to the scripts.
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+packages:
+  ZMFCore: { path: Packages/ZMFCore }
+targets:
+  ZMFMotionStudio:
+    type: application
+    platform: iOS
+    sources: [App/Sources, App/Resources]
+    dependencies: [{ package: ZMFCore }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zmfstudios.motionstudioai
+        PRODUCT_NAME: ZMFMotionStudio
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        MTL_FAST_MATH: "YES"
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Motion Studio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: { UIColorName: LaunchBackground }
+        UIRequiredDeviceCapabilities: [arm64, metal]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        CADisableMinimumFrameDurationOnPhone: true
+        NSMicrophoneUsageDescription: Records voiceovers for your edits. Recordings stay on this device.
+        NSPhotoLibraryAddUsageDescription: Saves finished videos to your photo library.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.zmfstudios.motionstudioai.project
+            UTTypeDescription: Motion Studio Project
+            UTTypeConformsTo: [com.apple.package]
+            UTTypeTagSpecification: { public.filename-extension: [zmotion] }
+          - UTTypeIdentifier: com.zmfstudios.motionstudioai.style
+            UTTypeDescription: Motion Studio Style
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification: { public.filename-extension: [zmstyle] }
+        CFBundleDocumentTypes:
+          - { CFBundleTypeName: Motion Studio Project, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [com.zmfstudios.motionstudioai.project] }
+          - { CFBundleTypeName: Motion Studio Style, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [com.zmfstudios.motionstudioai.style] }
+  ZMFMotionStudioTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [App/Tests]
+    dependencies: [{ target: ZMFMotionStudio }, { package: ZMFCore }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: "YES" } }
+  ZMFMotionStudioUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [App/UITests]
+    dependencies: [{ target: ZMFMotionStudio }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: "YES" } }
+schemes:
+  ZMFMotionStudio:
+    build: { targets: { ZMFMotionStudio: all, ZMFMotionStudioTests: [test], ZMFMotionStudioUITests: [test] } }
+    run: { config: Debug }
+    test: { config: Debug, targets: [ZMFMotionStudioTests, ZMFMotionStudioUITests] }
+    archive: { config: Release }

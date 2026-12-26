@@ -197,3 +197,23 @@ struct FrameAnalyzer {
         while m.bottomBar < p.h / 3, black(p.h - 1 - m.bottomBar) { m.bottomBar += 1 }
     }
 }
+
+extension AnalysisFrame {
+    /// Box-averages a larger BGRA image down to analysis size.
+    public init?(bgra: UnsafeRawBufferPointer, bytesPerRow: Int, width: Int, height: Int, long: Int = 160) {
+        let f = max(1, max(width, height) / long), w = width / f, h = height / f
+        guard w >= 16, h >= 16, bgra.count >= bytesPerRow * (height - 1) + width * 4 else { return nil }
+        var out = [UInt8](repeating: 255, count: w * h * 4)
+        let n = f * f
+        for y in 0..<h { for x in 0..<w {
+            var r = 0, g = 0, b = 0
+            for j in 0..<f {
+                var p = (y * f + j) * bytesPerRow + x * f * 4
+                for _ in 0..<f { b += Int(bgra[p]); g += Int(bgra[p + 1]); r += Int(bgra[p + 2]); p += 4 }
+            }
+            let i = (y * w + x) * 4
+            out[i] = UInt8(r / n); out[i + 1] = UInt8(g / n); out[i + 2] = UInt8(b / n)
+        } }
+        self.init(width: w, height: h, rgba: out)
+    }
+}

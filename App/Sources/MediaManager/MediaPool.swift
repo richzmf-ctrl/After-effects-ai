@@ -1,0 +1,168 @@
+import CoreGraphics
+import CoreVideo
+import ImageIO
+import Metal
+import UIKit
+import ZMFCore
+
+/// A decoded moment of video, plus what is needed to synthesise in-betweens.
+final class VideoMoment {
+    let current: MTLTexture
+    let next: MTLTexture?
+    /// Position between `current` and `next`, 0…1.
+    let mix: Double
+    let forward: MTLTexture?
+    let backward: MTLTexture?
+    let flowSign: Float
+    private let owners: [AnyObject]
+    init(current: MTLTexture, next: MTLTexture? = nil, mix: Double = 0, flow: FlowPair? = nil, owners: [AnyObject]) {
+        self.current = current; self.next = next; self.mix = mix
+        forward = flow?.forward; backward = flow?.backward; flowSign = flow?.sign ?? 1
+        self.owners = owners + (flow.map { [$0] } ?? [])
+    }
+}
+
+/// Decoders and rasterised content for one project. Confined to the renderer actor.
+final class MediaPool {
+    private let package: URL
+    private let gpu: MetalContext
+    private var readers: [String: VideoFrameReader] = [:]
+    private var recent: [String] = []
+    private var failed: Set<UUID> = []
+    private var images: [UUID: (texture: MTLTexture, side: Int)] = [:]
+    private var rasters: [String: MTLTexture] = [:]
+    private var rasterOrder: [String] = []
+    private let flow: OpticalFlowEngine
+
+    init(package: URL, gpu: MetalContext) { self.package = package; self.gpu = gpu; flow = OpticalFlowEngine(gpu: gpu) }
+
+    func purge() {
+        readers.values.forEach { $0.drop() }
+        readers.removeAll(); recent.removeAll(); images.removeAll(); rasters.removeAll(); rasterOrder.removeAll(); failed.removeAll()
+        flow.purge()
+    }
+
+    func forget(_ id: UUID) {
+        for k in readers.keys where k.hasPrefix(id.uuidString) { readers[k] = nil }
+        images[id] = nil; failed.remove(id)
+    }
+
+    private func reader(_ a: MediaAsset, _ maxSide: Int) async throws -> VideoFrameReader? {
+        if failed.contains(a.id) { return nil }
+        // Coarse size steps stop small zoom changes from reopening files.
+        let side = [360, 640, 960, 1280, 1920, 2560, 3840, 7680].first { $0 >= maxSide } ?? 7680
+        let key = "\(a.id.uuidString)-\(side)"
+        recent.removeAll { $0 == key }; recent.append(key)
+        if let r = readers[key] { return r }
+        let url = ProjectArchive.mediaURL(a, in: package)
+        guard FileManager.default.fileExists(atPath: url.path) else { failed.insert(a.id); return nil }
+        let r = try await VideoFrameReader(url: url, maxSide: side)
+        readers[key] = r
+        // Hardware decoders are a limited resource.
+        while recent.count > 5 { let k = recent.removeFirst(); readers[k]?.drop(); readers[k] = nil }
+        return r
+    }
+
+    func video(_ a: MediaAsset, at time: Double, maxSide: Int, mode: FrameInterpolationMode) async throws -> VideoMoment? {
+        guard let r = try await reader(a, maxSide), let last = Optional(r.frameCount - 1) else { return nil }
+        let pos = min(max(0, time * r.frameRate), Double(last)), i = r.index(at: time)
+        guard let b = try r.frame(i) else { return nil }
+        let (t, o) = try gpu.texture(from: b)
+        let f = pos - Double(i)
+        guard mode != .nearest, i < last, f > 0.02, let n = try r.frame(i + 1) else { return VideoMoment(current: t, owners: [b, o]) }
+        // Never blend across a cut inside the source clip.
+        if flow.isSceneCut(b, n, key: "\(a.id)-\(i)") { return VideoMoment(current: t, owners: [b, o]) }
+        let (t2, o2) = try gpu.texture(from: n)
+        let pair = mode == .opticalFlow ? flow.flow(from: b, to: n, key: "\(a.id)-\(r.width)-\(i)") : nil
+        return VideoMoment(current: t, next: t2, mix: f, flow: pair, owners: [b, o, n, o2])
+    }
+
+    func image(_ a: MediaAsset, maxSide: Int) throws -> MTLTexture? {
+        let side = min(max(256, maxSide), 4096)
+        if let c = images[a.id], c.side >= side { return c.texture }
+        let url = ProjectArchive.mediaURL(a, in: package)
+        guard let s = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let img = CGImageSourceCreateThumbnailAtIndex(s, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: side, kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
+        guard let t = try draw(img.width, img.height, { $0.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height)) }) else { return nil }
+        images[a.id] = (t, side)
+        return t
+    }
+
+    /// Top-left origin drawing is up to the caller; this is a plain CG bitmap.
+    private func draw(_ w: Int, _ h: Int, _ body: (CGContext) -> Void) throws -> MTLTexture? {
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        body(c)
+        guard let d = c.data else { return nil }
+        return try gpu.upload(bgra: d, bytesPerRow: c.bytesPerRow, width: w, height: h)
+    }
+
+    func raster(_ content: LayerContent, width: Double, height: Double, scale: Double) throws -> MTLTexture? {
+        if case .solid(let c) = content {
+            let px = [UInt8]([c.b * c.a, c.g * c.a, c.r * c.a, c.a].map { UInt8(min(max($0, 0), 1) * 255 + 0.5) })
+            return try px.withUnsafeBytes { try gpu.upload(bgra: $0.baseAddress!, bytesPerRow: 4, width: 1, height: 1) }
+        }
+        // Rendered slightly large so moderate zooms stay crisp.
+        let k = min(max(scale * 1.25, 0.2), 4096 / max(width, height, 1)), w = max(1, Int(width * k)), h = max(1, Int(height * k))
+        let key = "\(content)|\(w)x\(h)"
+        if let t = rasters[key] { return t }
+        let tex = try draw(w, h) { c in
+            c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: k, y: -k)
+            UIGraphicsPushContext(c)
+            Self.paint(content, CGRect(x: 0, y: 0, width: width, height: height), c)
+            UIGraphicsPopContext()
+        }
+        rasters[key] = tex; rasterOrder.append(key)
+        while rasterOrder.count > 24 { rasters[rasterOrder.removeFirst()] = nil }
+        return tex
+    }
+
+    private static func paint(_ content: LayerContent, _ r: CGRect, _ c: CGContext) {
+        switch content {
+        case .text(let t):
+            let para = NSMutableParagraphStyle(); para.alignment = .center
+            let font = UIFont(name: t.fontName, size: t.size) ?? .systemFont(ofSize: t.size, weight: .bold)
+            func measure(_ s: NSAttributedString) -> CGRect {
+                let b = s.boundingRect(with: CGSize(width: r.width * 0.96, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                return CGRect(x: r.width * 0.02, y: (r.height - b.height) / 2, width: r.width * 0.96, height: b.height + 2)
+            }
+            let base: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: para]
+            if t.strokeWidth > 0 {
+                let s = NSAttributedString(string: t.string, attributes: base.merging([.strokeColor: UIColor(t.strokeColor), .foregroundColor: UIColor(t.strokeColor), .strokeWidth: t.strokeWidth / t.size * 200]) { $1 })
+                s.draw(with: measure(s), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            }
+            let s = NSAttributedString(string: t.string, attributes: base.merging([.foregroundColor: UIColor(t.color)]) { $1 })
+            s.draw(with: measure(s), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        case .shape(let s):
+            UIColor(s.fill).setFill()
+            switch s.kind {
+            case .rectangle: UIBezierPath(roundedRect: r, cornerRadius: min(s.cornerRadius, min(r.width, r.height) / 2)).fill()
+            case .ellipse: UIBezierPath(ovalIn: r).fill()
+            case .triangle, .star:
+                let p = UIBezierPath(), n = s.kind == .star ? 10 : 3
+                for i in 0..<n {
+                    let a = Double(i) / Double(n) * 2 * .pi - .pi / 2, q = s.kind == .star && i % 2 == 1 ? 0.42 : 1
+                    let pt = CGPoint(x: r.midX + cos(a) * r.width / 2 * q, y: r.midY + sin(a) * r.height / 2 * q)
+                    if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+                }
+                p.close(); p.fill()
+            }
+        case .placeholder(let label):
+            UIColor(white: 0.13, alpha: 1).setFill(); c.fill(r)
+            UIColor(RGBA.purple).withAlphaComponent(0.7).setStroke()
+            let box = UIBezierPath(roundedRect: r.insetBy(dx: r.width * 0.04, dy: r.width * 0.04), cornerRadius: r.width * 0.03)
+            box.lineWidth = r.width * 0.006; box.setLineDash([r.width * 0.03, r.width * 0.02], count: 2, phase: 0); box.stroke()
+            let para = NSMutableParagraphStyle(); para.alignment = .center
+            let s = NSAttributedString(string: "\(label)\nAdd footage", attributes: [.font: UIFont.systemFont(ofSize: min(r.width, r.height) * 0.08, weight: .semibold), .foregroundColor: UIColor(white: 0.75, alpha: 1), .paragraphStyle: para])
+            let b = s.boundingRect(with: r.size, options: .usesLineFragmentOrigin, context: nil)
+            s.draw(with: CGRect(x: 0, y: (r.height - b.height) / 2, width: r.width, height: b.height + 2), options: .usesLineFragmentOrigin, context: nil)
+        default: break
+        }
+    }
+}
+
+extension UIColor {
+    convenience init(_ c: RGBA) { self.init(red: c.r, green: c.g, blue: c.b, alpha: c.a) }
+}

@@ -104,7 +104,7 @@ struct PropertiesPanel: View {
 
     private func compositing(_ l: Layer) -> some View {
         DisclosureGroup("Compositing") {
-            Picker("Blend mode", selection: layerBinding(session, l, "Blend mode", \.blendMode)) { ForEach(BlendMode.allCases, id: \.self) { Text($0.label).tag($0) } }
+            Picker("Blend mode", selection: layerBinding(session, l, "Blend mode", \.blendMode)) { ForEach(ZMFCore.BlendMode.allCases, id: \.self) { Text($0.label).tag($0) } }
             Picker("Parent", selection: Binding(get: { l.parentID }, set: { p in session.editComp("Parent") { try $0.setParent(l.id, to: p) } })) {
                 Text("None").tag(UUID?.none)
                 ForEach(session.comp.layers.filter { $0.id != l.id }) { Text($0.name).tag(Optional($0.id)) }
@@ -280,7 +280,7 @@ struct EffectBrowser: View {
     }
 }
 
-private extension BlendMode {
+private extension ZMFCore.BlendMode {
     /// "softLight" becomes "Soft light".
     var label: String { rawValue.replacingOccurrences(of: "([A-Z])", with: " $1", options: .regularExpression).lowercased().capitalized(first: true) }
 }

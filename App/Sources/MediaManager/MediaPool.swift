@@ -143,8 +143,9 @@ final class MediaPool {
             case .triangle, .star:
                 let p = UIBezierPath(), n = s.kind == .star ? 10 : 3
                 for i in 0..<n {
-                    let a = Double(i) / Double(n) * 2 * .pi - .pi / 2, q = s.kind == .star && i % 2 == 1 ? 0.42 : 1
-                    let pt = CGPoint(x: r.midX + cos(a) * r.width / 2 * q, y: r.midY + sin(a) * r.height / 2 * q)
+                    let a = Double(i) / Double(n) * 2 * Double.pi - Double.pi / 2
+                    let q: Double = s.kind == .star && i % 2 == 1 ? 0.42 : 1, rx = Double(r.width) / 2 * q, ry = Double(r.height) / 2 * q
+                    let pt = CGPoint(x: Double(r.midX) + cos(a) * rx, y: Double(r.midY) + sin(a) * ry)
                     if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
                 }
                 p.close(); p.fill()

@@ -77,22 +77,25 @@ enum AnalysisService {
         }
         var bp = session.finish(audio: audio)
         // Text layers are known exactly; no need to read them back from pixels.
-        bp.texts = c.layers.compactMap { l in
+        bp.texts = c.layers.compactMap { (l: Layer) -> ReferenceBlueprint.TextSegment? in
             guard case .text(let t) = l.content, l.isVisible else { return nil }
-            let h = t.size / 0.85 / Double(c.height), x = l.transform.positionX.value(at: 0) / Double(c.width) + 0.5, y = l.transform.positionY.value(at: 0) / Double(c.height) + 0.5
-            let w = min(0.96, Double(t.string.count) * t.size * 0.55 / Double(c.width))
+            let cw = Double(c.width), ch = Double(c.height)
+            let h: Double = t.size / 0.85 / ch
+            let x: Double = l.transform.positionX.value(at: 0) / cw + 0.5
+            let y: Double = l.transform.positionY.value(at: 0) / ch + 0.5
+            let w: Double = min(0.96, Double(t.string.count) * t.size * 0.55 / cw)
             return .init(string: t.string, startFrame: l.startFrame, endFrame: l.endFrame, x: x - w / 2, y: y - h / 2, width: w, height: h, confidence: 1)
         }
         return bp
     }
 
-    private static func text(url: URL, frameRate: Double, count: Int, progress: (Double) -> Void) async throws -> [TextObservation] {
+    private static func text(url: URL, frameRate: Double, count: Int, progress: (Double) -> Void) async throws -> [ZMFCore.TextObservation] {
         let g = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         g.appliesPreferredTrackTransform = true
         g.maximumSize = CGSize(width: 1280, height: 1280)
         g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = .zero
         let step = max(1, Int(frameRate * max(0.33, Double(count) / frameRate / 240)))
-        var out: [TextObservation] = []
+        var out: [ZMFCore.TextObservation] = []
         for f in stride(from: 0, to: count, by: step) {
             try Task.checkCancellation()
             guard let img = try? await g.image(at: CMTime(seconds: (Double(f) + 0.5) / frameRate, preferredTimescale: 60000)).image else { continue }
@@ -102,7 +105,7 @@ enum AnalysisService {
             for o in rq.results ?? [] {
                 guard let c = o.topCandidates(1).first, c.confidence > 0.4, c.string.count > 1 else { continue }
                 let b = o.boundingBox // Vision's origin is bottom-left.
-                out.append(TextObservation(frame: f, string: c.string, x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height, confidence: Double(c.confidence)))
+                out.append(ZMFCore.TextObservation(frame: f, string: c.string, x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height, confidence: Double(c.confidence)))
             }
             progress(Double(f) / Double(count))
         }

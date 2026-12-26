@@ -10,16 +10,19 @@ struct MappedPCM: PCMSource {
         var out = StereoBuffer(count: count)
         let a = max(0, start), b = min(frameCount, start + count)
         guard a < b else { return out }
-        data.withUnsafeBytes { raw in
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> [Float] in
             let p = raw.bindMemory(to: Float.self)
             for i in a..<b { out.left[i - start] = p[i * 2]; out.right[i - start] = p[i * 2 + 1] }
         }
         return out
     }
     func mono() -> [Float] {
-        data.withUnsafeBytes { raw in
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> [Float] in
             let p = raw.bindMemory(to: Float.self)
-            return (0..<frameCount).map { (p[$0 * 2] + p[$0 * 2 + 1]) * 0.5 }
+            return (0..<frameCount).map { (i: Int) -> Float in
+                let l = p[i * 2], r = p[i * 2 + 1]
+                return (l + r) * 0.5
+            }
         }
     }
 }
@@ -78,10 +81,14 @@ enum AudioDecoder {
 
     /// 22 kHz mono is what the beat detector expects.
     static func analysisSamples(_ p: MappedPCM) -> ([Float], Double) {
-        p.data.withUnsafeBytes { raw in
+        p.data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> ([Float], Double) in
             let s = raw.bindMemory(to: Float.self), n = p.frameCount / 2
             // Averaging pairs halves the rate and filters in one go.
-            return ((0..<n).map { (s[$0 * 4] + s[$0 * 4 + 1] + s[$0 * 4 + 2] + s[$0 * 4 + 3]) * 0.25 }, AudioMixer.sampleRate / 2)
+            let mono = (0..<n).map { (i: Int) -> Float in
+                let a = s[i * 4] + s[i * 4 + 1], b = s[i * 4 + 2] + s[i * 4 + 3]
+                return (a + b) * 0.25
+            }
+            return (mono, AudioMixer.sampleRate / 2)
         }
     }
 

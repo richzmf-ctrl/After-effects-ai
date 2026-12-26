@@ -133,7 +133,7 @@ final class AppTests: XCTestCase {
         clipAsset.descriptors = try await AnalysisService.descriptors(clipAsset, url: ProjectArchive.mediaURL(clipAsset, in: folder)) { _ in }
         XCTAssertFalse(clipAsset.descriptors.isEmpty)
         let picks = MediaMatcher.assign(bp, assets: [clipAsset])
-        let (comp, _) = Reconstructor.build(bp, assignments: picks, assets: [refAsset, clipAsset], audio: refAsset.id, mode: .oneToOne, options: .init())
+        let comp = Reconstructor.build(bp, assignments: picks, assets: [refAsset, clipAsset], audioAssetID: refAsset.id)
         var p = Project(name: "E2E", composition: comp); p.assets = [refAsset, clipAsset]; p.blueprint = bp
         XCTAssertEqual(p.main.durationFrames, 105); XCTAssertEqual(min(p.main.width, p.main.height), 1080)
 

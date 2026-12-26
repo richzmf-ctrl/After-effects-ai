@@ -102,6 +102,10 @@ public struct ReferenceBlueprint: Codable, Equatable, Sendable {
         /// Normalised, origin top-left.
         public var x, y, width, height: Double
         public var confidence: Double
+        public init(string: String, startFrame: Int, endFrame: Int, x: Double, y: Double, width: Double, height: Double, confidence: Double) {
+            self.string = string; self.startFrame = startFrame; self.endFrame = endFrame
+            self.x = x; self.y = y; self.width = width; self.height = height; self.confidence = confidence
+        }
     }
 }
 

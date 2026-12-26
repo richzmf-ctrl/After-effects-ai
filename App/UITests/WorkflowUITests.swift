@@ -15,7 +15,7 @@ final class WorkflowUITests: XCTestCase {
     func testCreateEditAndExport() {
         app.launch(); shot("home")
         tap("newProject"); tap("create")
-        tap("add-Star"); shot("editor-portrait")
+        tap("tab-add"); tap("add-Star"); shot("editor-portrait")
         XCTAssertTrue(app.buttons["undo"].firstMatch.isEnabled)
         tap("tab-effects"); tap("addEffect"); tap("effect-glow"); shot("effects")
         tap("tab-graph"); tap("addKey"); shot("graph")

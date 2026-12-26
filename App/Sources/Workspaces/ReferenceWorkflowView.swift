@@ -49,7 +49,7 @@ struct ReferenceWorkflowView: View {
                 Text(title).font(.headline)
             }
             c()
-        }.card().accessibilityIdentifier("step\(n)")
+        }.card().accessibilityElement(children: .contain).accessibilityIdentifier("step\(n)")
     }
 
     @ViewBuilder private var importStep: some View {

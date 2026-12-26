@@ -121,7 +121,7 @@ struct ActivityOverlay: View {
             Button("Cancel", role: .cancel, action: cancel).buttonStyle(.bordered)
         }
         .padding(20).frame(maxWidth: 320).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).padding()
-        .accessibilityIdentifier("activity")
+        .accessibilityElement(children: .contain).accessibilityIdentifier("activity")
     }
 }
 

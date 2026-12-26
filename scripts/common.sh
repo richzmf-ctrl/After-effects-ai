@@ -17,7 +17,7 @@ print(best[1] if best else "")' "${SIMULATOR:-iPhone 16 Pro}"
 # Runs xcodebuild with the full log in build/, showing only what matters.
 xcb() {
   local log="build/$1.log"; shift
-  set +e; xcodebuild "$@" >"$log" 2>&1; local code=$?; set -e
+  set +e; xcodebuild "$@" 2>&1 | tee "$log" | grep --line-buffered -E "^(Test Case|STEP|MATCH|FORMAT|FLOW)|Restarting after"; local code=${PIPESTATUS[0]}; set -e
   grep -E "(error|warning: unre|: failed|passed \(|failed \(|\*\* |Executed|MATCH|FORMAT|FLOW)" "$log" | sort -u | head -150 || true
   [ $code -eq 0 ] || { echo "---- end of $log"; tail -30 "$log"; }
   return $code

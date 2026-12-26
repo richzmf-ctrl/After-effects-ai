@@ -62,6 +62,7 @@ final class AppTests: XCTestCase {
         var base = comp([bg, star]); let id = base.precompose(Set(base.main.layers.map(\.id)), name: "N")!
         let before = try await r.render(base, base.main, frame: 7, settings: RenderSettings())
         for d in EffectCatalog.all {
+            print("STEP effect", d.id)
             var p = base
             // Move every parameter away from its neutral end.
             let params = Dictionary(uniqueKeysWithValues: d.parameters.map { ($0.id, $0.range.lowerBound + ($0.range.upperBound - $0.range.lowerBound) * 0.7) })
@@ -124,12 +125,14 @@ final class AppTests: XCTestCase {
         let refAsset = try await ProjectStore.importMedia(ref, into: folder)
         var clipAsset = try await ProjectStore.importMedia(clip, into: folder)
 
+        print("STEP media ready")
         let bp = try await AnalysisService.reference(url: ProjectArchive.mediaURL(refAsset, in: folder), assetID: refAsset.id) { _ in }
         XCTAssertEqual(bp.shots.map(\.startFrame), [0, 30, 60], "cuts must be frame exact")
         XCTAssertEqual(bp.shots[0].motion.rawScale.last ?? 0, 1.35, accuracy: 0.07)
         XCTAssertTrue(bp.shots[1].motion.isStatic)
         XCTAssertEqual(try XCTUnwrap(bp.audio).bpm, 120, accuracy: 3)
 
+        print("STEP analyzed")
         clipAsset.descriptors = try await AnalysisService.descriptors(clipAsset, url: ProjectArchive.mediaURL(clipAsset, in: folder)) { _ in }
         XCTAssertFalse(clipAsset.descriptors.isEmpty)
         let picks = MediaMatcher.assign(bp, assets: [clipAsset])
@@ -138,16 +141,19 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(p.main.durationFrames, 105); XCTAssertEqual(min(p.main.width, p.main.height), 1080)
 
         let r = try renderer()
+        print("STEP reconstructed")
         let measured = try await AnalysisService.reconstruction(p, package: folder, renderer: r) { _ in }
         XCTAssertEqual(measured.shots.map(\.startFrame), [0, 30, 60])
         let score = MatchScorer.compare(reference: bp, result: measured)
         print("MATCH", score.overall ?? -1, score.items.map { "\($0.title)=\($0.score.map { String(format: "%.2f", $0) } ?? "n/a")" })
         XCTAssertGreaterThan(try XCTUnwrap(score.overall), 0.7)
 
+        print("STEP measured")
         let out = t.appendingPathComponent("out.mp4"); try? FileManager.default.removeItem(at: out)
         var s = ExportSettings(); s.frameRate = 30
         let seen = Box()
         try await ExportEngine.export(p, package: folder, settings: s, to: out, renderer: r) { seen.add($0) }
+        print("STEP exported")
         let made = AVURLAsset(url: out), v = try await made.loadTracks(withMediaType: .video), a = try await made.loadTracks(withMediaType: .audio)
         let size = try await v[0].load(.naturalSize), d = try await made.load(.duration).seconds
         XCTAssertEqual(size, CGSize(width: 1080, height: 1920)); XCTAssertEqual(d, 3.5, accuracy: 0.06); XCTAssertEqual(a.count, 1)

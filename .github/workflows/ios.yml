@@ -30,7 +30,7 @@ jobs:
         run: ./scripts/test.sh ${{ matrix.suite }}
       - name: Collect screenshots
         if: always() && matrix.suite == 'ui'
-        run: xcrun xcresulttool export attachments --path build/ui.xcresult --output-path build/screenshots || true
+        run: xcrun xcresulttool export attachments --path build/ui.xcresult --output-path build/screenshots && ./scripts/log-screenshots.sh || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

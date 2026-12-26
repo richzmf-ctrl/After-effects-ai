@@ -99,6 +99,7 @@ enum ProjectStore {
     }
 
     static func size(of url: URL) -> Int64 {
+        if !url.hasDirectoryPath, let n = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true { return Int64(n) }
         guard let e = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) else { return 0 }
         var n: Int64 = 0
         for case let f as URL in e { n += Int64((try? f.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize) ?? 0) }

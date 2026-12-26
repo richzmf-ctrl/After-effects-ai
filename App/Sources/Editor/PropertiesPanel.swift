@@ -45,7 +45,7 @@ struct PropertiesPanel: View {
                 TextField("Text", text: Binding(get: { t.string }, set: { s in update(l) { if case .text(var t) = $0 { t.string = s; $0 = .text(t) } } }), axis: .vertical).textFieldStyle(.roundedBorder)
                 number("Size", t.size, 8...600) { v in update(l) { if case .text(var t) = $0 { t.size = max(1, v); $0 = .text(t) } } }
                 number("Outline", t.strokeWidth, 0...40) { v in update(l) { if case .text(var t) = $0 { t.strokeWidth = max(0, v); $0 = .text(t) } } }
-                Picker("Font", selection: Binding(get: { t.fontName }, set: { f in update(l) { if case .text(var t) = $0 { t.fontName = f; $0 = .text(t) } } })) {
+                MenuRow("Font", selection: Binding(get: { t.fontName }, set: { f in update(l) { if case .text(var t) = $0 { t.fontName = f; $0 = .text(t) } } })) {
                     ForEach(["HelveticaNeue-Bold", "HelveticaNeue-CondensedBlack", "AvenirNext-Heavy", "Futura-CondensedExtraBold", "Georgia-Bold", "Didot-Bold", "Baskerville-SemiBoldItalic", "MarkerFelt-Wide", "Menlo-Bold", "SnellRoundhand-Bold"], id: \.self) { Text($0.replacingOccurrences(of: "-", with: " ")).tag($0) }
                 }
                 color("Fill", t.color) { c in update(l) { if case .text(var t) = $0 { t.color = c; $0 = .text(t) } } }
@@ -104,21 +104,21 @@ struct PropertiesPanel: View {
 
     private func compositing(_ l: Layer) -> some View {
         DisclosureGroup("Compositing") {
-            Picker("Blend mode", selection: layerBinding(session, l, "Blend mode", \.blendMode)) { ForEach(ZMFCore.BlendMode.allCases, id: \.self) { Text($0.label).tag($0) } }
-            Picker("Parent", selection: Binding(get: { l.parentID }, set: { p in session.editComp("Parent") { try $0.setParent(l.id, to: p) } })) {
+            MenuRow("Blend mode", selection: layerBinding(session, l, "Blend mode", \.blendMode)) { ForEach(ZMFCore.BlendMode.allCases, id: \.self) { Text($0.label).tag($0) } }
+            MenuRow("Parent", selection: Binding(get: { l.parentID }, set: { p in session.editComp("Parent") { try $0.setParent(l.id, to: p) } })) {
                 Text("None").tag(UUID?.none)
                 ForEach(session.comp.layers.filter { $0.id != l.id }) { Text($0.name).tag(Optional($0.id)) }
             }
-            Picker("Track matte", selection: Binding(get: { l.trackMatte?.layerID }, set: { m in session.editLayer(l.id, "Track matte") { l in l.trackMatte = m.map { TrackMatte(layerID: $0, mode: l.trackMatte?.mode ?? .alpha) } } })) {
+            MenuRow("Track matte", selection: Binding(get: { l.trackMatte?.layerID }, set: { m in session.editLayer(l.id, "Track matte") { l in l.trackMatte = m.map { TrackMatte(layerID: $0, mode: l.trackMatte?.mode ?? .alpha) } } })) {
                 Text("None").tag(UUID?.none)
                 ForEach(session.comp.layers.filter { $0.id != l.id }) { Text($0.name).tag(Optional($0.id)) }
             }
             if let m = l.trackMatte {
-                Picker("Matte type", selection: Binding(get: { m.mode }, set: { v in session.editLayer(l.id, "Matte type") { $0.trackMatte?.mode = v } })) {
+                MenuRow("Matte type", selection: Binding(get: { m.mode }, set: { v in session.editLayer(l.id, "Matte type") { $0.trackMatte?.mode = v } })) {
                     Text("Alpha").tag(MatteMode.alpha); Text("Alpha inverted").tag(MatteMode.alphaInverted); Text("Luma").tag(MatteMode.luma); Text("Luma inverted").tag(MatteMode.lumaInverted)
                 }
             }
-            if l.content.assetID != nil { Picker("Fit", selection: layerBinding(session, l, "Fit", \.fit)) { Text("Fill").tag(FitMode.fill); Text("Fit").tag(FitMode.fit); Text("Original").tag(FitMode.none) } }
+            if l.content.assetID != nil { MenuRow("Fit", selection: layerBinding(session, l, "Fit", \.fit)) { Text("Fill").tag(FitMode.fill); Text("Fit").tag(FitMode.fit); Text("Original").tag(FitMode.none) } }
             Toggle("Motion blur", isOn: layerBinding(session, l, "Motion blur", \.motionBlur))
             if l.motionBlur { number("Shutter angle", l.shutterAngle, 0...720) { v in session.editLayer(l.id, "Shutter") { $0.shutterAngle = min(max(v, 0), 720) } } }
         }
@@ -156,7 +156,7 @@ struct PropertiesPanel: View {
                     session.editLayer(l.id, "Freeze frame") { $0.timeRemap = AnimatedValue(t) }
                 }
                 if l.timeRemap != nil { Button("Remove time remap") { session.editLayer(l.id, "Remove time remap") { $0.timeRemap = nil } } }
-                Picker("Slow motion", selection: layerBinding(session, l, "Slow motion", \.interpolation)) { ForEach(FrameInterpolationMode.allCases, id: \.self) { Text($0.title).tag($0) } }
+                MenuRow("Slow motion", selection: layerBinding(session, l, "Slow motion", \.interpolation)) { ForEach(FrameInterpolationMode.allCases, id: \.self) { Text($0.title).tag($0) } }
             }
         }
     }
@@ -174,7 +174,7 @@ struct CompositionSettings: View {
                     Button("\(s.0) · \(s.1)×\(s.2)") { session.editComp("Resize") { $0.width = s.1; $0.height = s.2 } }
                 }
             }
-            Picker("Frame rate", selection: Binding(get: { c.frameRate }, set: { v in session.editComp("Frame rate") { $0.convert(toFrameRate: v) } })) {
+            MenuRow("Frame rate", selection: Binding(get: { c.frameRate }, set: { v in session.editComp("Frame rate") { $0.convert(toFrameRate: v) } })) {
                 ForEach(Array(Set([24, 25, 30, 50, 60, 120, c.frameRate])).sorted(), id: \.self) { Text("\($0.formatted(.number.precision(.fractionLength(0...2)))) fps").tag($0) }
             }
             ValueRow(title: "Length", unit: " s", value: c.duration, range: 0.5...max(60, c.duration * 1.5), onBegin: { session.beginGesture() },

@@ -197,9 +197,9 @@ enum ExportEngine {
                 try Task.checkCancellation()
                 guard writer.status == .writing else { throw writer.error ?? ExportError.failed("the encoder stopped") }
                 var worked = false
-                // Whichever stream is behind goes first; the writer interleaves by time.
-                let audioBehind = videoDone || Double(ai) / AudioMixer.sampleRate <= Double(vi) / s.frameRate + 0.25
-                if let a = audio, !audioDone, a.isReadyForMoreMediaData, audioBehind, let mixer {
+                // The writer decides how far one stream may run ahead. Holding audio back here can
+                // deadlock: it may refuse video until it has more audio.
+                if let a = audio, !audioDone, a.isReadyForMoreMediaData, let mixer {
                     let n = min(chunk, samples - ai)
                     if n > 0 {
                         let b = try sampleBuffer(mixer.render(comp, from: ai, count: n), at: ai)

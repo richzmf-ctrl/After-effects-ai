@@ -134,3 +134,14 @@ struct SessionChrome: ViewModifier {
     }
 }
 extension View { func sessionChrome(_ s: ProjectSession) -> some View { modifier(SessionChrome(session: s)) } }
+
+/// A menu picker that keeps its label outside of forms.
+struct MenuRow<Value: Hashable, Content: View>: View {
+    let title: String
+    @Binding var selection: Value
+    let content: Content
+    init(_ title: String, selection: Binding<Value>, @ViewBuilder content: () -> Content) { self.title = title; _selection = selection; self.content = content() }
+    var body: some View {
+        HStack { Text(title); Spacer(minLength: 8); Picker(title, selection: $selection) { content }.labelsHidden().pickerStyle(.menu) }.font(.subheadline)
+    }
+}

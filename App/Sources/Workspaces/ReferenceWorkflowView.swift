@@ -34,12 +34,19 @@ struct ReferenceWorkflowView: View {
         .background(Theme.background).navigationTitle("Recreate an edit").navigationBarTitleDisplayMode(.inline)
         .toolbar { NavigationLink(value: Workspace.motion) { Text("Timeline") }.accessibilityIdentifier("openTimeline") }
         .sessionChrome(session)
-        .onAppear { audioID = audioID ?? session.comp.layers.first { $0.name == "Music" }?.content.assetID }
+        .onAppear { pickSoundtrack() }
+        .onChange(of: session.project.assets.count) { _, _ in pickSoundtrack() }
         .alert("Save editing style", isPresented: $naming) {
             TextField("Name", text: $styleName)
             Button("Save") { if let b = blueprint { model.save(EditStyle(from: b, name: styleName.isEmpty ? session.project.name : styleName, category: "Fan edits")) } }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Stores timing, motion, effects and colour settings. No video is copied.") }
+    }
+
+    /// The edit's current music, else imported music, else the reference's own sound.
+    private func pickSoundtrack() {
+        guard audioID == nil else { return }
+        audioID = session.comp.layers.first { $0.name == "Music" }?.content.assetID ?? session.music.first?.id ?? (reference?.hasAudio == true ? reference?.id : nil)
     }
 
     private func step<C: View>(_ n: Int, _ title: String, done: Bool, @ViewBuilder _ c: () -> C) -> some View {
@@ -54,7 +61,7 @@ struct ReferenceWorkflowView: View {
 
     @ViewBuilder private var importStep: some View {
         if let r = reference {
-            VideoPlayer(player: AVPlayer(url: ProjectArchive.mediaURL(r, in: session.package))).id(r.id).frame(height: 220).clipShape(RoundedRectangle(cornerRadius: 10))
+            ReferencePlayer(url: ProjectArchive.mediaURL(r, in: session.package)).id(r.id).frame(height: 220).clipShape(RoundedRectangle(cornerRadius: 10))
             Text("\(r.name) · \(r.width)×\(r.height) · \(r.frameRate.formatted(.number.precision(.fractionLength(0...2)))) fps · \(timecode(r.duration))").font(.caption).foregroundStyle(.secondary)
         }
         MediaImportButtons(multiple: false, types: [.movie], onError: { session.error = $0 }) { if let u = $0.first { session.setReference(u) } }
@@ -106,14 +113,14 @@ struct ReferenceWorkflowView: View {
     }
 
     @ViewBuilder private var reconstructStep: some View {
-        Picker("Mode", selection: $mode) { ForEach(ReconstructionMode.allCases, id: \.self) { Text($0.title).tag($0) } }.accessibilityIdentifier("mode")
+        MenuRow("Mode", selection: $mode) { ForEach(ReconstructionMode.allCases, id: \.self) { Text($0.title).tag($0) } }.accessibilityIdentifier("mode")
         Text(mode.summary).font(.footnote).foregroundStyle(.secondary)
         if mode == .original { TextField("Describe the edit, e.g. cinematic silver-blue velocity edit with dramatic zooms", text: $prompt, axis: .vertical).textFieldStyle(.roundedBorder) }
         if mode == .hybrid || (mode == .style && blueprint == nil) {
             if model.styles.isEmpty { Text("Save styles from references first.").font(.footnote).foregroundStyle(.secondary) }
             ForEach(model.styles) { s in Toggle(s.name, isOn: Binding(get: { chosenStyles.contains(s.id) }, set: { if $0 { chosenStyles.insert(s.id) } else { chosenStyles.remove(s.id) } })) }
         }
-        Picker("Soundtrack", selection: $audioID) {
+        MenuRow("Soundtrack", selection: $audioID) {
             Text("None").tag(UUID?.none)
             if let r = reference, r.hasAudio { Text("Reference audio").tag(Optional(r.id)) }
             ForEach(session.music) { Text($0.name).tag(Optional($0.id)) }
@@ -121,7 +128,7 @@ struct ReferenceWorkflowView: View {
         DisclosureGroup("Options") {
             Toggle("Match colour", isOn: $options.matchColor); Toggle("Match speed ramps", isOn: $options.matchSpeed)
             Toggle("Add detected text", isOn: $options.includeText); Toggle("Add letterbox bars", isOn: $options.includeLetterbox)
-            Picker("Slow motion", selection: $options.interpolation) { ForEach(FrameInterpolationMode.allCases, id: \.self) { Text($0.title).tag($0) } }
+            MenuRow("Slow motion", selection: $options.interpolation) { ForEach(FrameInterpolationMode.allCases, id: \.self) { Text($0.title).tag($0) } }
             ValueRow(title: "Minimum confidence", unit: "%", value: options.minimumConfidence * 100, range: 0...90, onBegin: {}, onChange: { options.minimumConfidence = min(max($0 / 100, 0), 1) }, onEnd: {})
         }.font(.subheadline)
         Button("Build edit") {
@@ -253,5 +260,14 @@ struct CompareView: View {
             refPlayerTask = nil
             if session.playhead != f { update() }
         }
+    }
+}
+
+/// Keeps one player alive across redraws.
+private struct ReferencePlayer: View {
+    let url: URL
+    @State private var player: AVPlayer?
+    var body: some View {
+        VideoPlayer(player: player).onAppear { if player == nil { player = AVPlayer(url: url) } }.onDisappear { player?.pause() }
     }
 }

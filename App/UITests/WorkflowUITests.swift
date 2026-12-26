@@ -6,8 +6,11 @@ final class WorkflowUITests: XCTestCase {
     private func shot(_ n: String) { let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = n; a.lifetime = .keepAlways; add(a) }
     private func tap(_ id: String, _ timeout: Double = 10, file: StaticString = #filePath, line: UInt = #line) {
         let e = app.descendants(matching: .any)[id].firstMatch
-        XCTAssertTrue(e.waitForExistence(timeout: timeout), "missing \(id)", file: file, line: line)
+        // Long lists only create the rows on screen, so scroll to find the rest.
         var n = 0
+        while !e.waitForExistence(timeout: n == 0 ? timeout : 1) && n < 8 { app.swipeUp(); n += 1 }
+        XCTAssertTrue(e.exists, "missing \(id)", file: file, line: line)
+        n = 0
         while !e.isHittable && n < 8 { app.swipeUp(); n += 1 }
         e.tap()
     }
@@ -15,7 +18,7 @@ final class WorkflowUITests: XCTestCase {
     func testCreateEditAndExport() {
         app.launch(); shot("home")
         tap("newProject"); tap("create")
-        tap("tab-add"); tap("add-Star"); shot("editor-portrait")
+        tap("tab-add"); tap("add-Star"); sleep(2); shot("editor-portrait")
         XCTAssertTrue(app.buttons["undo"].firstMatch.isEnabled)
         tap("tab-effects"); tap("addEffect"); tap("effect-glow"); shot("effects")
         tap("tab-graph"); tap("addKey"); shot("graph")

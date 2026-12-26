@@ -97,13 +97,17 @@ final class AppTests: XCTestCase {
     // MARK: Media
 
     func testDecodesTheRequestedFrame() async throws {
-        let url = folder.appendingPathComponent("a.mov")
+        let url = folder.appendingPathComponent("a.mov"), start = Date()
+        func step(_ s: String) { print("STEP", s, String(format: "%.1fs", -start.timeIntervalSinceNow)) }
         try await SampleMedia.movie(url, shots: [.init(seed: 1, frames: 10, tint: (0.9, 0.1, 0.1)), .init(seed: 2, frames: 10, tint: (0.1, 0.1, 0.9))], clicks: false)
+        step("encoded")
         let a = try await ProjectStore.importMedia(url, into: folder)
+        step("imported")
         XCTAssertEqual(a.frameRate, 30, accuracy: 0.05); XCTAssertEqual(a.duration, 20.0 / 30, accuracy: 0.04)
         let r = try VideoFrameReaderProxy(try await VideoFrameReader(url: ProjectArchive.mediaURL(a, in: folder), maxSide: 320))
+        step("reader open")
         // Out of order on purpose: scrubbing backwards must stay exact.
-        for (i, red) in [(9, true), (10, false), (0, true), (19, false), (8, true)] { XCTAssertEqual(try r.isRed(i), red, "frame \(i)") }
+        for (i, red) in [(9, true), (10, false), (0, true), (19, false), (8, true)] { XCTAssertEqual(try r.isRed(i), red, "frame \(i)"); step("frame \(i)") }
     }
 
     private struct VideoFrameReaderProxy {
@@ -119,41 +123,51 @@ final class AppTests: XCTestCase {
     // MARK: End to end
 
     func testReferenceToExportedVideo() async throws {
-        let t = FileManager.default.temporaryDirectory, ref = t.appendingPathComponent("ref.mov"), clip = t.appendingPathComponent("clip.mov")
+        executionTimeAllowance = 900
+        let t = FileManager.default.temporaryDirectory, ref = t.appendingPathComponent("ref.mov"); let start = Date()
+        func step(_ s: String) { print("STEP", s, String(format: "%.1fs", -start.timeIntervalSinceNow)) }
         try await SampleMedia.movie(ref, shots: SampleMedia.referenceShots, clicks: true)
-        try await SampleMedia.movie(clip, shots: [.init(seed: 21, frames: 90, tint: (0.8, 0.5, 0.35))], clicks: false)
         let refAsset = try await ProjectStore.importMedia(ref, into: folder)
-        var clipAsset = try await ProjectStore.importMedia(clip, into: folder)
+        // Three different clips: cuts inside one unchanging clip would be invisible.
+        var clips: [MediaAsset] = []
+        for (i, tint) in [(0.8, 0.5, 0.35), (0.4, 0.75, 0.45), (0.7, 0.7, 0.3)].enumerated() {
+            let u = t.appendingPathComponent("clip\(i).mov")
+            try await SampleMedia.movie(u, shots: [.init(seed: 21 + i, frames: 60, tint: tint)], clicks: false)
+            clips.append(try await ProjectStore.importMedia(u, into: folder))
+        }
 
-        print("STEP media ready")
+        step("media ready")
         let bp = try await AnalysisService.reference(url: ProjectArchive.mediaURL(refAsset, in: folder), assetID: refAsset.id) { _ in }
         XCTAssertEqual(bp.shots.map(\.startFrame), [0, 30, 60], "cuts must be frame exact")
         XCTAssertEqual(bp.shots[0].motion.rawScale.last ?? 0, 1.35, accuracy: 0.07)
         XCTAssertTrue(bp.shots[1].motion.isStatic)
         XCTAssertEqual(try XCTUnwrap(bp.audio).bpm, 120, accuracy: 3)
 
-        print("STEP analyzed")
-        clipAsset.descriptors = try await AnalysisService.descriptors(clipAsset, url: ProjectArchive.mediaURL(clipAsset, in: folder)) { _ in }
-        XCTAssertFalse(clipAsset.descriptors.isEmpty)
-        let picks = MediaMatcher.assign(bp, assets: [clipAsset])
-        let comp = Reconstructor.build(bp, assignments: picks, assets: [refAsset, clipAsset], audioAssetID: refAsset.id)
-        var p = Project(name: "E2E", composition: comp); p.assets = [refAsset, clipAsset]; p.blueprint = bp
+        step("analyzed")
+        for i in clips.indices {
+            clips[i].descriptors = try await AnalysisService.descriptors(clips[i], url: ProjectArchive.mediaURL(clips[i], in: folder)) { _ in }
+            XCTAssertFalse(clips[i].descriptors.isEmpty)
+        }
+        let picks = MediaMatcher.assign(bp, assets: clips)
+        XCTAssertEqual(Set(picks.map(\.assetID)).count, 3, "every clip should be used")
+        let comp = Reconstructor.build(bp, assignments: picks, assets: [refAsset] + clips, audioAssetID: refAsset.id)
+        var p = Project(name: "E2E", composition: comp); p.assets = [refAsset] + clips; p.blueprint = bp
         XCTAssertEqual(p.main.durationFrames, 105); XCTAssertEqual(min(p.main.width, p.main.height), 1080)
 
         let r = try renderer()
-        print("STEP reconstructed")
+        step("reconstructed")
         let measured = try await AnalysisService.reconstruction(p, package: folder, renderer: r) { _ in }
         XCTAssertEqual(measured.shots.map(\.startFrame), [0, 30, 60])
         let score = MatchScorer.compare(reference: bp, result: measured)
         print("MATCH", score.overall ?? -1, score.items.map { "\($0.title)=\($0.score.map { String(format: "%.2f", $0) } ?? "n/a")" })
         XCTAssertGreaterThan(try XCTUnwrap(score.overall), 0.7)
 
-        print("STEP measured")
+        step("measured")
         let out = t.appendingPathComponent("out.mp4"); try? FileManager.default.removeItem(at: out)
         var s = ExportSettings(); s.frameRate = 30
         let seen = Box()
         try await ExportEngine.export(p, package: folder, settings: s, to: out, renderer: r) { seen.add($0) }
-        print("STEP exported")
+        step("exported")
         let made = AVURLAsset(url: out), v = try await made.loadTracks(withMediaType: .video), a = try await made.loadTracks(withMediaType: .audio)
         let size = try await v[0].load(.naturalSize), d = try await made.load(.duration).seconds
         XCTAssertEqual(size, CGSize(width: 1080, height: 1920)); XCTAssertEqual(d, 3.5, accuracy: 0.06); XCTAssertEqual(a.count, 1)

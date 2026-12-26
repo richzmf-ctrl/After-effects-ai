@@ -11,7 +11,9 @@ enum LocalLanguageModel {
         if #available(iOS 26, *) {
             switch SystemLanguageModel.default.availability {
             case .available: return "Ready"
-            case .unavailable(let r): return "Unavailable: \(r)"
+            case .unavailable(.appleIntelligenceNotEnabled): return "Off. Turn on Apple Intelligence in Settings"
+            case .unavailable(.modelNotReady): return "Still downloading. Built-in commands work"
+            case .unavailable: return "Not supported on this device. Built-in commands work"
             }
         }
         #endif

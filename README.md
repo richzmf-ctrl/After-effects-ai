@@ -34,6 +34,7 @@ open ZMFMotionStudio.xcodeproj
 | `scripts/test.sh unit` / `ui` | Rendering, media, export and session tests / UI tests |
 | `scripts/archive.sh` | Signed archive |
 | `scripts/export-ipa.sh` | Signed IPA from the archive |
+| `scripts/sign-ipa.sh` | Signs a device build with a certificate and profile. Used by the **Signed IPA** workflow |
 | `scripts/build-unsigned-ipa.sh` | Device build with no signature, for signing elsewhere |
 
 Signing steps are in [docs/SIGNING.md](docs/SIGNING.md).

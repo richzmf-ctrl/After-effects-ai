@@ -10,7 +10,7 @@ struct MappedPCM: PCMSource {
         var out = StereoBuffer(count: count)
         let a = max(0, start), b = min(frameCount, start + count)
         guard a < b else { return out }
-        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> [Float] in
+        data.withUnsafeBytes { raw in
             let p = raw.bindMemory(to: Float.self)
             for i in a..<b { out.left[i - start] = p[i * 2]; out.right[i - start] = p[i * 2 + 1] }
         }

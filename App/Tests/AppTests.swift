@@ -72,6 +72,23 @@ final class AppTests: XCTestCase {
         }
     }
 
+    func testGlowReachesPastTheShapeWithoutMovingIt() async throws {
+        var q = ShapeSpec(.rectangle); q.width = 40; q.height = 40; q.fill = .white
+        var s = Layer(name: "S", content: .shape(q), durationFrames: 30)
+        s.transform.positionX = AnimatedValue(20); s.transform.rotation = AnimatedValue(90)
+        let r = try renderer(), p = comp([s]), plain = try await r.render(p, p.main, frame: 0, settings: RenderSettings())
+        s.effects = [EffectCatalog["glow"]!.make()]
+        let g = comp([s]), glow = try await r.render(g, g.main, frame: 0, settings: RenderSettings())
+        XCTAssertLessThan(pixel(plain, 84, 36).g, 5)
+        for (x, y) in [(84, 36), (84, 92), (56, 64), (112, 64)] { XCTAssertGreaterThan(pixel(glow, x, y).g, 5, "no glow at \(x),\(y)") }
+        XCTAssertGreaterThan(pixel(glow, 84, 64).g, 245)
+        // A crop mask must stay put as well.
+        var m = Mask(shape: .rectangle); m.centerX = 0.25; m.width = 0.5; m.height = 3; m.feather = 0.001
+        s.transform.rotation = AnimatedValue(0); s.masks = [m]
+        let c = comp([s]), cut = try await r.render(c, c.main, frame: 0, settings: RenderSettings())
+        XCTAssertGreaterThan(pixel(cut, 74, 64).g, 245); XCTAssertLessThan(pixel(cut, 94, 64).g, 5)
+    }
+
     func testMotionBlurSmearsMovement() async throws {
         var q = ShapeSpec(.rectangle); q.width = 20; q.height = 60; q.fill = .white
         var s = Layer(name: "S", content: .shape(q), durationFrames: 30)

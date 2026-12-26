@@ -26,6 +26,7 @@ Nothing has been run on a physical iPhone or iPad yet. Analysis accuracy was tes
 | HEVC, HEVC with alpha and PNG sequence export write files | Simulator test. Picture content was not checked |
 | Exact-frame decoding when scrubbing in any order | Simulator test |
 | Reference workflow screens, steps 1 to 7 | UI test |
+| Create a project, add a shape and an effect, set a keyframe, export to a finished MP4 | UI test |
 | Style files, style planning from a description, hybrid styles | Engine tests |
 | Assistant commands (built-in parser) | Engine tests |
 | Audio mixing, fades, ducking, voice clean-up | Engine tests |
@@ -39,7 +40,7 @@ Nothing has been run on a physical iPhone or iPad yet. Analysis accuracy was tes
 - Exporting while the app is in the background: iOS allows only a short time
 - 4K, 60 and 120 fps, HDR sources (converted to SDR), ProRes, WAV and M4A export
 - Timeline gestures, graph handles, masks, colour panel, asset relinking, compositions
-- iPad layout
+- iPad layout. The landscape iPhone layout was only looked at once, and its side panel is cramped
 - Haptics
 
 ## Experimental
@@ -48,6 +49,10 @@ Nothing has been run on a physical iPhone or iPad yet. Analysis accuracy was tes
 - Speed-ramp and effect detection. Shown with confidence values.
 - On-screen text detection.
 - Rewording commands with Apple's on-device model (iOS 26 with Apple Intelligence).
+
+## Known limits
+
+- Glow and blur on videos and images stop at the edge of the picture. Text and shapes have room to spread.
 
 ## Planned
 

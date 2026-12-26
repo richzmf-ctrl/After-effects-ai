@@ -118,8 +118,9 @@ actor CompositionRenderer {
         e.endEncoding()
     }
 
-    private func draw(_ cb: FrameScope, _ l: ResolvedLayer, over back: MTLTexture, _ project: Project, _ comp: Composition,
+    private func draw(_ cb: FrameScope, _ plain: ResolvedLayer, over back: MTLTexture, _ project: Project, _ comp: Composition,
                       _ time: Double, _ s: RenderSettings, _ depth: Int) async throws -> MTLTexture {
+        let room = Self.effectRoom(plain), l = room > 0 ? plain.padded(by: room) : plain
         let isAdjustment = l.layer.content == .adjustment
         var matte: MTLTexture?
         if let m = l.matte {
@@ -130,7 +131,7 @@ actor CompositionRenderer {
         }
         let source: MTLTexture
         if isAdjustment { source = back } else {
-            guard let t = try await content(cb, l, project, comp, s, depth) else { return back }
+            guard let t = try await content(cb, l, inset: room, project, comp, s, depth) else { return back }
             source = t
         }
         // Effect lengths are in composition pixels of the untransformed layer.
@@ -142,7 +143,7 @@ actor CompositionRenderer {
     }
 
     /// The layer's own picture before effects, or nil when media is missing.
-    private func content(_ cb: FrameScope, _ l: ResolvedLayer, _ project: Project, _ comp: Composition, _ s: RenderSettings, _ depth: Int) async throws -> MTLTexture? {
+    private func content(_ cb: FrameScope, _ l: ResolvedLayer, inset: Double, _ project: Project, _ comp: Composition, _ s: RenderSettings, _ depth: Int) async throws -> MTLTexture? {
         switch l.layer.content {
         case .video(let id):
             guard let a = project.asset(id) else { return nil }
@@ -167,7 +168,7 @@ actor CompositionRenderer {
             guard let a = project.asset(id) else { return nil }
             return try media.image(a, maxSide: Int(max(l.contentWidth, l.contentHeight) * max(1, s.scale) * 1.5))
         case .text, .shape, .solid, .placeholder:
-            return try media.raster(l.layer.content, width: l.contentWidth, height: l.contentHeight, scale: s.scale)
+            return try media.raster(l.layer.content, width: l.contentWidth, height: l.contentHeight, inset: inset, scale: s.scale)
         case .composition(let id):
             guard depth < 8, let c = project.composition(id) else { return nil }
             let (w, h) = Self.outputSize(c, scale: s.scale)
@@ -177,6 +178,18 @@ actor CompositionRenderer {
     }
 
     // MARK: Effects
+
+    /// Text and shapes get transparent room when an effect reaches past their edges;
+    /// otherwise a glow or blur would stop at the layer's box. Effects that are laid
+    /// out relative to the box keep it as it is.
+    private static func effectRoom(_ l: ResolvedLayer) -> Double {
+        switch l.layer.content { case .text, .shape: break; default: return 0 }
+        let spreading: Set = ["glow", "edgeGlow", "gaussianBlur", "directionalBlur", "zoomBlur", "spinBlur", "rgbSplit", "chromaticAberration", "shake", "glitch"]
+        let boxed: Set = ["vignette", "kaleidoscope", "motionTile", "lensDistortion", "lightLeak", "lensFlare"]
+        let types = Set(l.effects.map(\.type))
+        // A fixed size, so animating an effect doesn't redraw the text every frame.
+        return !types.isDisjoint(with: spreading) && types.isDisjoint(with: boxed) ? 240 : 0
+    }
 
     private struct FXUniforms {
         var time: Float, scale: Float
@@ -276,6 +289,23 @@ actor CompositionRenderer {
         try gpu.dispatch(e, "compositeLayer", out)
         e.endEncoding()
         return out
+    }
+}
+
+private extension ResolvedLayer {
+    /// The same picture inside a larger box: everything stays where it was on screen.
+    func padded(by p: Double) -> ResolvedLayer {
+        var o = self
+        o.contentWidth += p * 2; o.contentHeight += p * 2
+        o.matrices = matrices.map { Affine.translate(-p, -p).then($0) }
+        let kx = contentWidth / o.contentWidth, ky = contentHeight / o.contentHeight
+        for i in o.layer.masks.indices {
+            o.layer.masks[i].centerX = (o.layer.masks[i].centerX * contentWidth + p) / o.contentWidth
+            o.layer.masks[i].centerY = (o.layer.masks[i].centerY * contentHeight + p) / o.contentHeight
+            o.layer.masks[i].width *= kx; o.layer.masks[i].height *= ky
+            o.layer.masks[i].feather *= min(kx, ky)
+        }
+        return o
     }
 }
 

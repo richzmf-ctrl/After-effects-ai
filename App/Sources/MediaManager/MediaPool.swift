@@ -99,19 +99,21 @@ final class MediaPool {
         return try gpu.upload(bgra: d, bytesPerRow: c.bytesPerRow, width: w, height: h)
     }
 
-    func raster(_ content: LayerContent, width: Double, height: Double, scale: Double) throws -> MTLTexture? {
+    /// `inset` leaves that much transparent room on every side.
+    func raster(_ content: LayerContent, width: Double, height: Double, inset: Double = 0, scale: Double) throws -> MTLTexture? {
         if case .solid(let c) = content {
             let px = [UInt8]([c.b * c.a, c.g * c.a, c.r * c.a, c.a].map { UInt8(min(max($0, 0), 1) * 255 + 0.5) })
             return try px.withUnsafeBytes { try gpu.upload(bgra: $0.baseAddress!, bytesPerRow: 4, width: 1, height: 1) }
         }
         // Rendered slightly large so moderate zooms stay crisp.
         let k = min(max(scale * 1.25, 0.2), 4096 / max(width, height, 1)), w = max(1, Int(width * k)), h = max(1, Int(height * k))
-        let key = "\(content)|\(w)x\(h)"
+        let key = "\(content)|\(w)x\(h)|\(inset)"
         if let t = rasters[key] { return t }
         let tex = try draw(w, h) { c in
             c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: k, y: -k)
             UIGraphicsPushContext(c)
-            Self.paint(content, CGRect(x: 0, y: 0, width: width, height: height), c)
+            c.translateBy(x: inset, y: inset)
+            Self.paint(content, CGRect(x: 0, y: 0, width: width - inset * 2, height: height - inset * 2), c)
             UIGraphicsPopContext()
         }
         rasters[key] = tex; rasterOrder.append(key)

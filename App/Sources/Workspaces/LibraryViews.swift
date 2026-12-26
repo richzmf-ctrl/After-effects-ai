@@ -22,7 +22,7 @@ struct ExportView: View {
                     Picker("Format", selection: $s.format) { ForEach(ExportSettings.Format.allCases, id: \.self) { f in Text(f.title + (unsupported.contains(f) ? " (not supported here)" : "")).tag(f) } }
                     if s.format.allowsMP4 { Picker("File", selection: $s.mp4) { Text("MP4").tag(true); Text("MOV").tag(false) } }
                     if !s.format.isAudioOnly {
-                        Picker("Resolution", selection: $s.shortSide) { ForEach([720, 1080, 1440, 2160], id: \.self) { Text($0 == 2160 ? "4K" : "\($0)p").tag($0) } }
+                        Picker("Resolution", selection: $s.shortSide) { ForEach([720, 1080, 1440, 2160], id: \.self) { Text($0 == 2160 ? "4K" : String($0) + "p").tag($0) } }
                         Picker("Frame rate", selection: $s.frameRate) { ForEach(Array(Set([24, 25, 30, 50, 60, 120, session.comp.frameRate])).sorted(), id: \.self) { Text("\($0.formatted(.number.precision(.fractionLength(0...2)))) fps").tag($0) } }
                         LabeledContent("Output", value: "\(w) × \(h)")
                     }

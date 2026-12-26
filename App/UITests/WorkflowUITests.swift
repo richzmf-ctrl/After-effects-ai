@@ -9,7 +9,11 @@ final class WorkflowUITests: XCTestCase {
         // Long lists only create the rows on screen, so scroll to find the rest.
         var n = 0
         while !e.waitForExistence(timeout: n == 0 ? timeout : 1) && n < 8 { app.swipeUp(); n += 1 }
+        if !e.exists { shot("missing-\(id)") }
         XCTAssertTrue(e.exists, "missing \(id)", file: file, line: line)
+        // Something may still be animating away in front of it.
+        n = 0
+        while !e.isHittable && n < 10 { usleep(200_000); n += 1 }
         n = 0
         while !e.isHittable && n < 8 { app.swipeUp(); n += 1 }
         e.tap()
@@ -20,7 +24,7 @@ final class WorkflowUITests: XCTestCase {
         tap("newProject"); tap("create")
         tap("tab-add"); tap("add-Star"); sleep(2); shot("editor-portrait")
         XCTAssertTrue(app.buttons["undo"].firstMatch.isEnabled)
-        tap("tab-effects"); tap("addEffect"); tap("effect-glow"); shot("effects")
+        tap("tab-effects"); tap("addEffect"); shot("effects-list"); tap("effect-glow"); sleep(2); shot("effects")
         tap("tab-graph"); tap("addKey"); shot("graph")
         tap("tab-assistant"); shot("assistant")
         XCUIDevice.shared.orientation = .landscapeLeft; sleep(2); shot("editor-landscape")

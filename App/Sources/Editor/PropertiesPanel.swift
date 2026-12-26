@@ -272,7 +272,7 @@ struct EffectBrowser: View {
         NavigationStack {
             List {
                 ForEach(Array(Set(items.map(\.category))).sorted(), id: \.self) { c in
-                    Section(c) { ForEach(items.filter { $0.category == c }) { d in Button { pick(d); dismiss() } label: { VStack(alignment: .leading) { Text(d.title); Text(d.suite).font(.caption).foregroundStyle(.secondary) } }.buttonStyle(.plain).accessibilityIdentifier("effect-\(d.id)") } }
+                    Section(c) { ForEach(items.filter { $0.category == c }) { d in Button { pick(d); dismiss() } label: { VStack(alignment: .leading) { Text(d.title); Text(d.suite).font(.caption).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityIdentifier("effect-\(d.id)") } }
                 }
             }.searchable(text: $search).navigationTitle("Effects").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }

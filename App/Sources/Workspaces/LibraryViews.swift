@@ -167,7 +167,7 @@ struct StyleLibraryView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(s.name).font(.headline)
                         Text("\(s.category) · clips average \((s.clipLengths.reduce(0, +) / Double(max(1, s.clipLengths.count))).formatted(.number.precision(.fractionLength(1)))) s · \(Int(s.beatSync * 100))% on beat").font(.caption).foregroundStyle(.secondary)
-                    }
+                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 .swipeActions { Button("Delete", role: .destructive) { model.delete(s) }; ShareLink(item: AppModel.styleURL(s)) { Text("Share") } }
             }

@@ -22,6 +22,9 @@ Nothing has been run on a physical iPhone or iPad yet. Analysis accuracy was tes
 | Measured match score | Engine and simulator tests |
 | Metal compositor: placement, opacity, mattes, multiply blend, motion blur | Pixel tests |
 | All 27 built-in effects render and change the image | Pixel tests. Looks were not compared with any reference design |
+| 1080p export: H.264 MP4 with sound. The file was read back and had the right size, length, cuts and tempo | Simulator test |
+| HEVC, HEVC with alpha and PNG sequence export write files | Simulator test. Picture content was not checked |
+| Exact-frame decoding when scrubbing in any order | Simulator test |
 | Reference workflow screens, steps 1 to 7 | UI test |
 | Style files, style planning from a description, hybrid styles | Engine tests |
 | Assistant commands (built-in parser) | Engine tests |
@@ -34,7 +37,7 @@ Nothing has been run on a physical iPhone or iPad yet. Analysis accuracy was tes
 - Import from Photos and Files, download from a link, saving to Photos, sharing
 - Live playback speed and audio sync, thermal and Low Power behaviour
 - Exporting while the app is in the background: iOS allows only a short time
-- 4K, 60 and 120 fps, HDR sources (converted to SDR), ProRes
+- 4K, 60 and 120 fps, HDR sources (converted to SDR), ProRes, WAV and M4A export
 - Timeline gestures, graph handles, masks, colour panel, asset relinking, compositions
 - iPad layout
 - Haptics

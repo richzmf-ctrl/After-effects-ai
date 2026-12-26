@@ -1,0 +1,11 @@
+name: iOS build
+on:
+  push:
+    branches: [main, 'claude/**']
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - run: ls /Applications | grep Xcode; xcodebuild -version; xcrun simctl list devices available | head -60; which xcodegen; system_profiler SPDisplaysDataType | head -20

@@ -106,7 +106,10 @@ enum ExportEngine {
 
     /// Writes to `url` (a folder for PNG sequences). Cancelling the task stops
     /// promptly and removes partial output.
-    static func export(_ project: Project, package: URL, settings: ExportSettings, to url: URL, renderer: CompositionRenderer? = nil,
+    ///
+    /// With a `parts` folder, a long video is rendered in pieces that stay there. Calling again with
+    /// the same project, settings and folder continues after the last finished piece. The caller deletes the folder.
+    static func export(_ project: Project, package: URL, settings: ExportSettings, to url: URL, renderer: CompositionRenderer? = nil, parts: URL? = nil, partSeconds: Double = 5,
                        progress: @escaping @Sendable (Double) -> Void) async throws {
         let comp = project.main
         guard comp.durationFrames > 0 else { throw ExportError.empty }
@@ -123,7 +126,8 @@ enum ExportEngine {
                     throw ExportError.unsupported("This device can't encode \(settings.format.title) at \(w)×\(h).")
                 }
                 let r = try renderer ?? CompositionRenderer(package: package)
-                if settings.format == .png { try await writeImages(project, comp, r, settings, url, progress) }
+                if settings.format == .png { try await writeImages(project, comp, r, settings, url, parts, progress) }
+                else if let parts, comp.duration > partSeconds * 2 { try await writeParts(project, comp, sources.isEmpty ? nil : mixer, r, settings, url, parts, partSeconds, progress) }
                 else { try await write(project, comp, sources.isEmpty ? nil : mixer, r, settings, url, progress) }
                 await r.purge()
             }
@@ -138,25 +142,74 @@ enum ExportEngine {
         RenderSettings(scale: Double(s.shortSide) / Double(min(comp.width, comp.height)), motionBlurSamples: 16, transparentBackground: s.transparent && s.format.hasAlpha)
     }
 
-    private static func writeImages(_ p: Project, _ comp: Composition, _ r: CompositionRenderer, _ s: ExportSettings, _ dir: URL, _ progress: @Sendable (Double) -> Void) async throws {
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    private static func writeImages(_ p: Project, _ comp: Composition, _ r: CompositionRenderer, _ s: ExportSettings, _ url: URL, _ parts: URL?, _ progress: @escaping @Sendable (Double) -> Void) async throws {
+        let dir = parts?.appendingPathComponent("frames", isDirectory: true) ?? url, fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let rs = renderSettings(comp, s), n = frames(comp, s)
         for i in 0..<n {
             try Task.checkCancellation()
+            let u = dir.appendingPathComponent(String(format: "frame_%05d.png", i)), draft = u.appendingPathExtension("part")
+            if fm.fileExists(atPath: u.path) { progress(Double(i + 1) / Double(n)); continue }
             let f = try await r.render(p, comp, frame: Double(i) * comp.frameRate / s.frameRate, settings: rs)
-            let u = dir.appendingPathComponent(String(format: "frame_%05d.png", i))
-            guard let img = f.cgImage(), let d = CGImageDestinationCreateWithURL(u as CFURL, UTType.png.identifier as CFString, 1, nil) else { throw ExportError.failed("could not create image") }
+            guard let img = f.cgImage(), let d = CGImageDestinationCreateWithURL(draft as CFURL, UTType.png.identifier as CFString, 1, nil) else { throw ExportError.failed("could not create image") }
             CGImageDestinationAddImage(d, img, nil)
             guard CGImageDestinationFinalize(d) else { throw ExportError.noSpace }
+            try? fm.removeItem(at: u)
+            try fm.moveItem(at: draft, to: u)
             progress(Double(i + 1) / Double(n))
         }
+        if dir != url { try fm.moveItem(at: dir, to: url) }
+    }
+
+    /// Renders pieces of a few seconds, then joins them without encoding the picture again.
+    private static func writeParts(_ project: Project, _ comp: Composition, _ mixer: AudioMixer?, _ renderer: CompositionRenderer, _ s: ExportSettings, _ url: URL, _ folder: URL, _ seconds: Double,
+                                   _ progress: @escaping @Sendable (Double) -> Void) async throws {
+        let fm = FileManager.default, total = frames(comp, s), length = max(1, Int((seconds * s.frameRate).rounded()))
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        // A piece gets its final name only once it is complete.
+        func piece(_ name: String, _ make: (URL) async throws -> Void) async throws -> URL {
+            let u = folder.appendingPathComponent(name)
+            if fm.fileExists(atPath: u.path) { return u }
+            let draft = folder.appendingPathComponent("draft-" + name)
+            try? fm.removeItem(at: draft)
+            try await make(draft)
+            try fm.moveItem(at: draft, to: u)
+            return u
+        }
+        func time(_ frame: Int) -> CMTime { CMTime(value: Int64((Double(frame) * 60000 / s.frameRate).rounded()), timescale: 60000) }
+
+        let movie = AVMutableComposition()
+        guard let picture = movie.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw ExportError.failed("the pieces could not be joined") }
+        for start in stride(from: 0, to: total, by: length) {
+            let end = min(total, start + length)
+            let u = try await piece(String(format: "part-%05d.mov", start / length)) { draft in
+                try await write(project, comp, nil, renderer, s, draft, as: .mov, frames: start..<end) { progress((Double(start) + $0 * Double(end - start)) / Double(total) * 0.97) }
+            }
+            progress(Double(end) / Double(total) * 0.97)
+            guard let t = try await AVURLAsset(url: u).loadTracks(withMediaType: .video).first else { throw ExportError.failed("a piece is damaged") }
+            try picture.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeSubtract(time(end), time(start))), of: t, at: time(start))
+        }
+        if let mixer {
+            var sound = s
+            sound.format = s.format == .prores422 || s.format == .prores4444 ? .wav : .m4a
+            let u = try await piece("sound.\(sound.fileExtension)") { try await write(project, comp, mixer, nil, sound, $0) { _ in } }
+            let asset = AVURLAsset(url: u)
+            if let t = try await asset.loadTracks(withMediaType: .audio).first, let track = movie.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                try track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(time(total), try await asset.load(.duration))), of: t, at: .zero)
+            }
+        }
+        try Task.checkCancellation()
+        guard let join = AVAssetExportSession(asset: movie, presetName: AVAssetExportPresetPassthrough) else { throw ExportError.failed("the pieces could not be joined") }
+        join.shouldOptimizeForNetworkUse = true
+        try await join.export(to: url, as: s.fileExtension == "mp4" ? .mp4 : .mov)
+        progress(1)
     }
 
     private static func frames(_ c: Composition, _ s: ExportSettings) -> Int { max(1, Int((c.duration * s.frameRate).rounded())) }
 
     private static func write(_ project: Project, _ comp: Composition, _ mixer: AudioMixer?, _ renderer: CompositionRenderer?, _ s: ExportSettings, _ url: URL,
-                              _ progress: @Sendable (Double) -> Void) async throws {
-        let type: AVFileType = switch s.fileExtension { case "mp4": .mp4; case "wav": .wav; case "m4a": .m4a; default: .mov }
+                              as fileType: AVFileType? = nil, frames part: Range<Int>? = nil, _ progress: @escaping @Sendable (Double) -> Void) async throws {
+        let type: AVFileType = fileType ?? { switch s.fileExtension { case "mp4": .mp4; case "wav": .wav; case "m4a": .m4a; default: .mov } }()
         let writer = try AVAssetWriter(outputURL: url, fileType: type)
         writer.shouldOptimizeForNetworkUse = true
         var video: AVAssetWriterInput?, adaptor: AVAssetWriterInputPixelBufferAdaptor?
@@ -189,7 +242,7 @@ enum ExportEngine {
         guard writer.startWriting() else { throw writer.error ?? ExportError.failed("the file could not be created") }
         writer.startSession(atSourceTime: .zero)
 
-        let total = frames(comp, s), samples = Int(Double(total) / s.frameRate * AudioMixer.sampleRate), chunk = 4800, rs = renderSettings(comp, s)
+        let range = part ?? 0..<frames(comp, s), total = range.count, samples = Int(Double(total) / s.frameRate * AudioMixer.sampleRate), chunk = 4800, rs = renderSettings(comp, s)
         let scale: Int32 = 60000
         var vi = 0, ai = 0, videoDone = video == nil, audioDone = audio == nil
         do {
@@ -214,7 +267,7 @@ enum ExportEngine {
                     var buf: CVPixelBuffer?
                     CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buf)
                     guard let buf else { throw RenderError.outOfMemory }
-                    try await renderer.render(project, comp, frame: Double(vi) * comp.frameRate / s.frameRate, settings: rs, into: buf)
+                    try await renderer.render(project, comp, frame: Double(range.lowerBound + vi) * comp.frameRate / s.frameRate, settings: rs, into: buf)
                     let t = CMTime(value: Int64((Double(vi) * Double(scale) / s.frameRate).rounded()), timescale: scale)
                     guard adaptor.append(buf, withPresentationTime: t) else { throw writer.error ?? ExportError.failed("a frame was rejected") }
                     vi += 1

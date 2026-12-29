@@ -74,6 +74,7 @@ enum Workspace: String, CaseIterable, Identifiable, Hashable {
         try? FileManager.default.createDirectory(at: Self.styleFolder, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: ProjectStore.folder, withIntermediateDirectories: true)
         reload()
+        queue.restore()
     }
 
     static var styleFolder: URL { URL.documentsDirectory.appendingPathComponent("Styles") }

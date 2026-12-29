@@ -99,6 +99,9 @@ private struct JobRow: View {
                     ShareLink(item: job.output) { Image(systemName: "square.and.arrow.up") }
                 }
                 if let saved { Text(saved).font(.caption).foregroundStyle(.secondary) }
+            case .interrupted:
+                Text("Paused at \(Int(job.progress * 100))% because the app was closed or in the background. Finished parts are kept.").font(.footnote).foregroundStyle(.secondary)
+                HStack { Button("Continue") { model.queue.retry(job) }; Spacer(); Button("Remove") { model.queue.remove(job) } }
             case .cancelled: HStack { Text("Cancelled").foregroundStyle(.secondary); Spacer(); Button("Retry") { model.queue.retry(job) }; Button("Remove") { model.queue.remove(job) } }
             case .failed(let m):
                 Text(m).font(.footnote).foregroundStyle(.red).accessibilityIdentifier("exportFailed")

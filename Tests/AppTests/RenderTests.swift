@@ -243,6 +243,40 @@ final class RenderTests: RenderTestCase {
         }
     }
 
+    // MARK: Interrupted exports
+
+    func testInterruptedExportContinuesWhereItStopped() async throws {
+        let song = folder.appendingPathComponent("s.wav"); try SampleMedia.music(song, seconds: 6)
+        let music = try await ProjectStore.importMedia(song, into: folder)
+        var b = box(20, 80); b.durationFrames = 180
+        b.transform.positionX = AnimatedValue(keyframes: [Keyframe(0, -90, .linear), Keyframe(179, 89, .linear)])
+        var p = comp([b, Layer(name: "M", content: .audio(assetID: music.id), durationFrames: 180)], w: 240, h: 240, frames: 180); p.assets = [music]
+        let project = p, package = folder!, parts = package.appendingPathComponent("parts"), out = package.appendingPathComponent("long.mp4")
+        var s = ExportSettings(); s.shortSide = 240
+        let settings = s, stopper = StopBox()
+        let first = Task { try await ExportEngine.export(project, package: package, settings: settings, to: out, parts: parts, partSeconds: 1) { if $0 > 0.4 { stopper.stop() } } }
+        stopper.set { first.cancel() }
+        do { try await first.value; XCTFail("it should have stopped") } catch is CancellationError {} catch { XCTFail("\(error)") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path))
+        let kept = try FileManager.default.contentsOfDirectory(atPath: parts.path).filter { $0.hasPrefix("part-") }.sorted()
+        XCTAssertTrue((2...5).contains(kept.count), "\(kept)")
+        func stamp() throws -> Date? { try FileManager.default.attributesOfItem(atPath: parts.appendingPathComponent(kept[0]).path)[.modificationDate] as? Date }
+        let before = try stamp()
+        try await ExportEngine.export(project, package: package, settings: settings, to: out, parts: parts, partSeconds: 1) { _ in }
+        XCTAssertEqual(try stamp(), before, "finished parts are not rendered again")
+        let made = AVURLAsset(url: out), length = try await made.load(.duration).seconds, sound = try await made.loadTracks(withMediaType: .audio)
+        XCTAssertEqual(length, 6, accuracy: 0.05); XCTAssertEqual(sound.count, 1)
+        // The bar moves one pixel per frame, also across the joins.
+        let r = try await VideoFrameReader(url: out, maxSide: 240)
+        XCTAssertEqual(r.frameCount, 180)
+        for i in [0, 28, 29, 30, 31, 59, 60, 61, 119, 120, 150, 179] {
+            let f = try XCTUnwrap(AnalysisService.analysisFrame(try XCTUnwrap(try r.frame(i))))
+            let row = (0..<f.width).map { Double(f.rgba[(f.height / 2 * f.width + $0) * 4]) }, sum = row.reduce(0, +)
+            let x = zip(row, 0..<f.width).reduce(0.0) { $0 + $1.0 * (Double($1.1) + 0.5) } / max(1, sum) * 240 / Double(f.width)
+            XCTAssertEqual(x, 30 + Double(i), accuracy: 2, "frame \(i)")
+        }
+    }
+
     // MARK: Sample composition
 
     /// Ten seconds with several videos and stills, music, keyframes, a zoom and a slide transition,
@@ -305,4 +339,12 @@ final class RenderTests: RenderTestCase {
         let still = try await renderer().render(p, p.main, frame: 45, settings: RenderSettings(scale: 0.5))
         try still.jpeg()?.write(to: Self.samples.appendingPathComponent("sample-frame.jpg"))
     }
+}
+
+/// Runs an action once, whichever thread asks first.
+private final class StopBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var action: (() -> Void)?, wanted = false
+    func set(_ a: @escaping () -> Void) { lock.lock(); action = a; let now = wanted; lock.unlock(); if now { a() } }
+    func stop() { lock.lock(); let a = wanted ? nil : action; wanted = true; lock.unlock(); a?() }
 }

@@ -83,7 +83,7 @@ Targets from the brief not reached: 500 effects (113), 1000 transition presets (
 | Animated GIF | Tested | Converted to a clip. Transparent areas become black |
 | Export 480p to 4K at 24 to 60 fps: H.264, HEVC, HEVC with alpha, ProRes, PNG frames, WAV, M4A | Tested | Small files are written and read back. 4K, 60 fps and ProRes are not device-tested |
 | Render queue, progress, cancelling, Photos, Files, sharing | Not device-tested | |
-| Long exports | Partial | iOS allows only a short time in the background. **An interrupted export starts again from the beginning** |
+| Long exports | Partial | Videos over ten seconds are rendered in five-second parts, so an interrupted export continues where it stopped (tested). iOS still allows only a short time in the background, so the app has to stay open to finish. Audio-only exports start again |
 | HDR video | Partial | Converted to SDR |
 | JSON animation, keyframe CSV, SVG paths, presets, styles, project packages | Tested | [Formats and limits](Documentation/EXCHANGE.md) |
 | After Effects `.aep` and `.ffx` | Not implemented | No claim of support |
@@ -109,6 +109,6 @@ Targets from the brief not reached: 500 effects (113), 1000 transition presets (
 ## Next
 
 1. Test on a real iPhone 16 Pro: playback speed, heat, memory, gestures, microphone, Photos.
-2. Resumable exports, shadows between 3D layers, Bezier motion paths.
+2. Shadows between 3D layers, Bezier motion paths.
 3. More effects and transitions towards the targets.
 4. A licensed Core ML model for upscaling or vocal separation, if one fits in memory.

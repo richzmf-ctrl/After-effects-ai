@@ -253,7 +253,7 @@ struct CompareView: View {
         guard refPlayerTask == nil, let p = refProject else { return }
         refPlayerTask = Task {
             let f = session.playhead, mine = session.image
-            if let r = try? await session.renderer.render(p, p.main, frame: Double(f), settings: RenderSettings(scale: min(1, 720 / Double(max(p.main.width, p.main.height))), opticalFlow: false)) {
+            if let r = try? await session.renderer.render(p, p.main, frame: Double(f), settings: RenderSettings(scale: min(1, 720 / Double(max(p.main.width, p.main.height))), flow: .off)) {
                 reference = r
                 if mode == .difference, let mine { shown = try? await session.renderer.difference(r, mine) }
             }

@@ -83,7 +83,7 @@ final class AppTests: XCTestCase {
         for (x, y) in [(84, 36), (84, 92), (56, 64), (112, 64)] { XCTAssertGreaterThan(pixel(glow, x, y).g, 5, "no glow at \(x),\(y)") }
         XCTAssertGreaterThan(pixel(glow, 84, 64).g, 245)
         // A crop mask must stay put as well.
-        var m = Mask(shape: .rectangle); m.centerX = 0.25; m.width = 0.5; m.height = 3; m.feather = 0.001
+        var m = Mask(shape: .rectangle); m.centerX = AnimatedValue(0.25); m.width = AnimatedValue(0.5); m.height = AnimatedValue(3); m.feather = AnimatedValue(0.001)
         s.transform.rotation = AnimatedValue(0); s.masks = [m]
         let c = comp([s]), cut = try await r.render(c, c.main, frame: 0, settings: RenderSettings())
         XCTAssertGreaterThan(pixel(cut, 74, 64).g, 245); XCTAssertLessThan(pixel(cut, 94, 64).g, 5)

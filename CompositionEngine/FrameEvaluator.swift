@@ -4,6 +4,15 @@ public struct ResolvedEffect: Equatable, Sendable {
     public var type: String
     public var values: [String: Double]
     public var resource: String?
+    /// True when the effect would hand its input back unchanged, so the renderer can skip it.
+    public var isIdentity: Bool {
+        if type == "shake" { return self["amplitude"] == 0 && self["rotation"] == 0 }
+        if type == "vortex" { return self["angle"] == 0 && self["pull"] == 0 }
+        guard let first = EffectCatalog[type]?.parameters.first?.id else { return true }
+        let strengths: Set = ["amount", "intensity", "progress", "length", "radius", "amplitude", "opacity", "shutter"]
+        guard strengths.contains(first) || ["swirl", "spinBlur"].contains(type) else { return false }
+        return abs(self[first]) < 1e-6
+    }
     public subscript(_ key: String) -> Double { values[key] ?? EffectCatalog[type]?.spec(key)?.defaultValue ?? 0 }
 }
 
@@ -45,10 +54,17 @@ public struct ResolvedLayer: Equatable, Sendable {
     public var lights: [ResolvedLight] = []
     /// Depth-of-field blur radius in composition pixels.
     public var defocus = 0.0
+    /// X and Y turn, in degrees, of a real 3D object (model or extruded text) inside its own picture.
+    public var objectRotation = (x: 0.0, y: 0.0)
     /// Distance from the camera, for ordering 3D layers.
     public var depth = 0.0
     /// Set only when the matte layer is itself active at this frame.
     public var matte: ResolvedMatte?
+
+    public static func == (a: Self, b: Self) -> Bool {
+        a.layer == b.layer && a.sourceTime == b.sourceTime && a.contentWidth == b.contentWidth && a.contentHeight == b.contentHeight && a.matrices == b.matrices && a.opacity == b.opacity
+            && a.effects == b.effects && a.masks == b.masks && a.lights == b.lights && a.defocus == b.defocus && a.objectRotation == b.objectRotation && a.depth == b.depth && a.matte == b.matte
+    }
 }
 
 public struct ResolvedMatte: Equatable, Sendable {
@@ -218,7 +234,15 @@ public struct FrameEvaluator: Sendable {
         }
     }
 
-    func resolve(_ layer: Layer, _ comp: Composition, _ frame: Double, matte allowMatte: Bool) -> ResolvedLayer? {
+    func resolve(_ original: Layer, _ comp: Composition, _ frame: Double, matte allowMatte: Bool) -> ResolvedLayer? {
+        var layer = original, turn = (x: 0.0, y: 0.0)
+        if layer.content.isObject {
+            // The object itself turns; its picture stays flat towards the camera.
+            let f = frame - Double(layer.startFrame)
+            turn = (value(layer, .transform(.rotationX), at: f, in: comp), value(layer, .transform(.rotationY), at: f, in: comp))
+            layer.transform.rotationX = AnimatedValue(0); layer.transform.rotationY = AnimatedValue(0)
+            layer.expressions["transform.rotationX"] = nil; layer.expressions["transform.rotationY"] = nil
+        }
         switch layer.content {
         case .null, .audio, .camera, .light: return nil
         default: break
@@ -253,6 +277,7 @@ public struct FrameEvaluator: Sendable {
                 ResolvedEffect(type: e.type, values: Dictionary(uniqueKeysWithValues: e.parameters.keys.map { ($0, value(layer, .effect(e.id, $0), at: f, in: comp)) }), resource: e.resource)
             },
             matte: matte)
+        out.objectRotation = turn
         out.masks = layer.masks.map { m in
             func v(_ p: Mask.Property) -> Double { value(layer, .mask(m.id, p), at: f, in: comp) }
             return ResolvedMask(shape: m.shape, mode: m.mode, centerX: v(.centerX), centerY: v(.centerY), width: v(.width), height: v(.height),

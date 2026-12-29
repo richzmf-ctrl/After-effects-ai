@@ -10,8 +10,15 @@ enum Theme {
     static let key = Color(red: 1, green: 0.78, blue: 0.3)
     static let playhead = Color(red: 1, green: 0.35, blue: 0.45)
 
+    /// Timeline label colours; 0 follows the layer type.
+    static let labels: [(name: String, color: Color)] = [
+        ("Automatic", .clear), ("Red", Color(red: 0.78, green: 0.25, blue: 0.28)), ("Orange", Color(red: 0.82, green: 0.47, blue: 0.18)), ("Yellow", Color(red: 0.68, green: 0.58, blue: 0.15)),
+        ("Green", Color(red: 0.24, green: 0.58, blue: 0.32)), ("Teal", Color(red: 0.15, green: 0.55, blue: 0.58)), ("Blue", Color(red: 0.24, green: 0.42, blue: 0.82)), ("Pink", Color(red: 0.78, green: 0.33, blue: 0.6)),
+    ]
+
     static func track(_ l: Layer) -> Color {
-        switch l.content {
+        if l.label > 0, labels.indices.contains(l.label) { return labels[l.label].color }
+        return switch l.content {
         case .video: Color(red: 0.36, green: 0.33, blue: 0.78)
         case .image: Color(red: 0.22, green: 0.5, blue: 0.72)
         case .audio: l.isVoiceover ? Color(red: 0.72, green: 0.42, blue: 0.2) : Color(red: 0.16, green: 0.55, blue: 0.45)
@@ -21,6 +28,10 @@ enum Theme {
         case .null: Color(white: 0.35)
         case .composition: Color(red: 0.3, green: 0.42, blue: 0.55)
         case .placeholder: Color(white: 0.25)
+        case .particles: Color(red: 0.72, green: 0.38, blue: 0.16)
+        case .camera: Color(red: 0.2, green: 0.45, blue: 0.6)
+        case .light: Color(red: 0.62, green: 0.54, blue: 0.18)
+        case .model: Color(red: 0.3, green: 0.5, blue: 0.42)
         }
     }
     static func icon(_ l: Layer) -> String {
@@ -35,6 +46,10 @@ enum Theme {
         case .null: "scope"
         case .composition: "square.stack.3d.down.right"
         case .placeholder: "square.dashed"
+        case .particles: "aqi.medium"
+        case .camera: "video"
+        case .light: "lightbulb"
+        case .model: "cube"
         }
     }
 }

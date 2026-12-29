@@ -13,6 +13,8 @@ import ZMFCore
     var selection: Set<UUID> = []
     /// The property shown in the graph editor.
     var focusedPath: PropertyPath?
+    /// Layer that receives the outline being drawn on the preview.
+    var drawingMask: UUID?
     private(set) var playhead = 0
     private(set) var isPlaying = false
     var loopRange: ClosedRange<Int>?
@@ -152,7 +154,7 @@ import ZMFCore
     }
 
     private var previewSettings: RenderSettings {
-        RenderSettings(scale: previewScale, motionBlurSamples: isPlaying ? max(4, quality.motionBlurSamples / 2) : quality.motionBlurSamples, opticalFlow: !isPlaying || quality.liveOpticalFlow)
+        RenderSettings(scale: previewScale, motionBlurSamples: isPlaying ? max(4, quality.motionBlurSamples / 2) : quality.motionBlurSamples, flow: isPlaying ? quality.liveFlow : .best)
     }
 
     /// Redraws the paused frame; bursts of edits collapse into the latest one.

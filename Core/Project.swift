@@ -194,6 +194,14 @@ public enum LayerContent: Codable, Equatable, Sendable {
         default: return nil
         }
     }
+    /// Drawn as a solid 3D object rather than a flat picture.
+    public var isObject: Bool {
+        switch self {
+        case .model: return true
+        case .text(let t): return t.extrusion > 0
+        default: return false
+        }
+    }
     public var isTimeBased: Bool {
         switch self {
         case .video, .audio, .composition: return true

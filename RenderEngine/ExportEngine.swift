@@ -135,7 +135,7 @@ enum ExportEngine {
     }
 
     private static func renderSettings(_ comp: Composition, _ s: ExportSettings) -> RenderSettings {
-        RenderSettings(scale: Double(s.shortSide) / Double(min(comp.width, comp.height)), motionBlurSamples: 16, opticalFlow: true, transparentBackground: s.transparent && s.format.hasAlpha)
+        RenderSettings(scale: Double(s.shortSide) / Double(min(comp.width, comp.height)), motionBlurSamples: 16, transparentBackground: s.transparent && s.format.hasAlpha)
     }
 
     private static func writeImages(_ p: Project, _ comp: Composition, _ r: CompositionRenderer, _ s: ExportSettings, _ dir: URL, _ progress: @Sendable (Double) -> Void) async throws {

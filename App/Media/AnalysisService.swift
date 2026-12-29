@@ -54,7 +54,7 @@ enum AnalysisService {
     static func reconstruction(_ project: Project, package: URL, renderer: CompositionRenderer, report: @escaping Report) async throws -> ReferenceBlueprint {
         let c = project.main
         var session = ReferenceAnalysisSession(width: c.width, height: c.height, frameRate: c.frameRate)
-        let s = RenderSettings(scale: 640 / Double(max(c.width, c.height)), motionBlurSamples: 6, opticalFlow: false)
+        let s = RenderSettings(scale: 640 / Double(max(c.width, c.height)), motionBlurSamples: 6, flow: .off)
         for i in 0..<c.durationFrames {
             try Task.checkCancellation()
             let f = try await renderer.render(project, c, frame: Double(i), settings: s)

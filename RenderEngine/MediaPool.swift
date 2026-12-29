@@ -22,6 +22,13 @@ final class VideoMoment {
     }
 }
 
+/// Three consecutive frames of a clip.
+final class FrameNeighbours {
+    let before: MTLTexture, now: MTLTexture, after: MTLTexture
+    private let owners: [AnyObject]
+    init(_ a: MTLTexture, _ b: MTLTexture, _ c: MTLTexture, owners: [AnyObject]) { before = a; now = b; after = c; self.owners = owners }
+}
+
 /// Decoders and rasterised content for one project. Confined to the renderer actor.
 final class MediaPool {
     private let package: URL
@@ -32,29 +39,38 @@ final class MediaPool {
     private var images: [UUID: (texture: MTLTexture, side: Int)] = [:]
     private var rasters: [String: MTLTexture] = [:]
     private var rasterOrder: [String] = []
+    private var luts: [String: MTLTexture] = [:]
     private let flow: OpticalFlowEngine
+    let objects: ObjectRenderer
 
-    init(package: URL, gpu: MetalContext) { self.package = package; self.gpu = gpu; flow = OpticalFlowEngine(gpu: gpu) }
+    init(package: URL, gpu: MetalContext) {
+        self.package = package; self.gpu = gpu
+        flow = OpticalFlowEngine(gpu: gpu); objects = ObjectRenderer(gpu: gpu, package: package)
+    }
 
     func purge() {
         readers.values.forEach { $0.drop() }
-        readers.removeAll(); recent.removeAll(); images.removeAll(); rasters.removeAll(); rasterOrder.removeAll(); failed.removeAll()
-        flow.purge()
+        readers.removeAll(); recent.removeAll(); images.removeAll(); rasters.removeAll(); rasterOrder.removeAll(); failed.removeAll(); luts.removeAll()
+        flow.purge(); objects.purge()
     }
 
     func forget(_ id: UUID) {
         for k in readers.keys where k.hasPrefix(id.uuidString) { readers[k] = nil }
-        images[id] = nil; failed.remove(id)
+        images[id] = nil; failed.remove(id); objects.forget(id)
     }
 
-    private func reader(_ a: MediaAsset, _ maxSide: Int) async throws -> VideoFrameReader? {
+    /// Where a clip's low-resolution copy lives, if it has one.
+    static func proxyURL(_ a: MediaAsset, in package: URL) -> URL { package.appendingPathComponent("proxies", isDirectory: true).appendingPathComponent(a.id.uuidString + ".mp4") }
+
+    private func reader(_ a: MediaAsset, _ maxSide: Int, proxies: Bool) async throws -> VideoFrameReader? {
         if failed.contains(a.id) { return nil }
         // Coarse size steps stop small zoom changes from reopening files.
         let side = [360, 640, 960, 1280, 1920, 2560, 3840, 7680].first { $0 >= maxSide } ?? 7680
-        let key = "\(a.id.uuidString)-\(side)"
+        let small = Self.proxyURL(a, in: package), proxy = proxies && FileManager.default.fileExists(atPath: small.path)
+        let key = "\(a.id.uuidString)-\(proxy ? "proxy" : String(side))"
         recent.removeAll { $0 == key }; recent.append(key)
         if let r = readers[key] { return r }
-        let url = ProjectArchive.mediaURL(a, in: package)
+        let url = proxy ? small : ProjectArchive.mediaURL(a, in: package)
         guard FileManager.default.fileExists(atPath: url.path) else { failed.insert(a.id); return nil }
         let r = try await VideoFrameReader(url: url, maxSide: side)
         readers[key] = r
@@ -63,8 +79,8 @@ final class MediaPool {
         return r
     }
 
-    func video(_ a: MediaAsset, at time: Double, maxSide: Int, mode: FrameInterpolationMode) async throws -> VideoMoment? {
-        guard let r = try await reader(a, maxSide), let last = Optional(r.frameCount - 1) else { return nil }
+    func video(_ a: MediaAsset, at time: Double, maxSide: Int, mode: FrameInterpolationMode, vision: Bool, proxies: Bool) async throws -> VideoMoment? {
+        guard let r = try await reader(a, maxSide, proxies: proxies), let last = Optional(r.frameCount - 1) else { return nil }
         let pos = min(max(0, time * r.frameRate), Double(last)), i = r.index(at: time)
         guard let b = try r.frame(i) else { return nil }
         let (t, o) = try gpu.texture(from: b)
@@ -73,8 +89,28 @@ final class MediaPool {
         // Never blend across a cut inside the source clip.
         if flow.isSceneCut(b, n, key: "\(a.id)-\(i)") { return VideoMoment(current: t, owners: [b, o]) }
         let (t2, o2) = try gpu.texture(from: n)
-        let pair = mode == .opticalFlow ? flow.flow(from: b, to: n, key: "\(a.id)-\(r.width)-\(i)") : nil
+        let pair = mode == .opticalFlow && vision ? flow.flow(from: b, to: n, key: "\(a.id)-\(r.width)-\(i)") : nil
         return VideoMoment(current: t, next: t2, mix: f, flow: pair, owners: [b, o, n, o2])
+    }
+
+    func neighbours(_ a: MediaAsset, at time: Double, maxSide: Int, proxies: Bool) async throws -> FrameNeighbours? {
+        guard let r = try await reader(a, maxSide, proxies: proxies) else { return nil }
+        let i = r.index(at: time)
+        guard let first = try r.frame(max(0, i - 1)), let now = try r.frame(i), let last = try r.frame(min(r.frameCount - 1, i + 1)) else { return nil }
+        // Across a cut the other shot would leak in; stand still instead.
+        let p = i > 0 && !flow.isSceneCut(first, now, key: "\(a.id)-\(i - 1)") ? first : now, n = i + 1 < r.frameCount && !flow.isSceneCut(now, last, key: "\(a.id)-\(i)") ? last : now
+        let (tp, op) = try gpu.texture(from: p), (tn, on) = try gpu.texture(from: now), (ta, oa) = try gpu.texture(from: n)
+        return FrameNeighbours(tp, tn, ta, owners: [p, now, n, op, on, oa])
+    }
+
+    /// Lookup tables are stored as text next to the project, under `luts/`.
+    static func lutURL(_ file: String, in package: URL) -> URL { package.appendingPathComponent("luts", isDirectory: true).appendingPathComponent((file as NSString).lastPathComponent) }
+    func lut(_ file: String) throws -> MTLTexture? {
+        if let t = luts[file] { return t }
+        guard let s = try? String(contentsOf: Self.lutURL(file, in: package), encoding: .utf8), let l = try? CubeLUT(s) else { return nil }
+        let t = try gpu.texture(l)
+        luts[file] = t
+        return t
     }
 
     func image(_ a: MediaAsset, maxSide: Int) throws -> MTLTexture? {
@@ -100,22 +136,27 @@ final class MediaPool {
     }
 
     /// `inset` leaves that much transparent room on every side.
-    func raster(_ content: LayerContent, width: Double, height: Double, inset: Double = 0, scale: Double) throws -> MTLTexture? {
+    func raster(_ content: LayerContent, width: Double, height: Double, inset: Double = 0, scale: Double, time: Double = 0, length: Double = 0) throws -> MTLTexture? {
         if case .solid(let c) = content {
             let px = [UInt8]([c.b * c.a, c.g * c.a, c.r * c.a, c.a].map { UInt8(min(max($0, 0), 1) * 255 + 0.5) })
             return try px.withUnsafeBytes { try gpu.upload(bgra: $0.baseAddress!, bytesPerRow: 4, width: 1, height: 1) }
         }
         // Rendered slightly large so moderate zooms stay crisp.
         let k = min(max(scale * 1.25, 0.2), 4096 / max(width, height, 1)), w = max(1, Int(width * k)), h = max(1, Int(height * k))
-        let key = "\(content)|\(w)x\(h)|\(inset)"
-        if let t = rasters[key] { return t }
+        // Moving text is drawn fresh; once it rests, one picture serves every frame.
+        var layout: TextLayout?
+        if case .text(let t) = content { layout = TextLayout(t, box: CGSize(width: width - inset * 2, height: height - inset * 2)) }
+        let states = layout?.states(time: time, length: length), moving = states?.contains { $0 != .init() } ?? false
+        let key = moving ? "" : "\(content)|\(w)x\(h)|\(inset)"
+        if !moving, let t = rasters[key] { return t }
         let tex = try draw(w, h) { c in
             c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: k, y: -k)
             UIGraphicsPushContext(c)
             c.translateBy(x: inset, y: inset)
-            Self.paint(content, CGRect(x: 0, y: 0, width: width - inset * 2, height: height - inset * 2), c)
+            if let layout { layout.draw(states: moving ? states : nil, in: c) } else { Self.paint(content, CGRect(x: 0, y: 0, width: width - inset * 2, height: height - inset * 2), c) }
             UIGraphicsPopContext()
         }
+        if moving { return tex }
         rasters[key] = tex; rasterOrder.append(key)
         while rasterOrder.count > 24 { rasters[rasterOrder.removeFirst()] = nil }
         return tex
@@ -123,20 +164,6 @@ final class MediaPool {
 
     private static func paint(_ content: LayerContent, _ r: CGRect, _ c: CGContext) {
         switch content {
-        case .text(let t):
-            let para = NSMutableParagraphStyle(); para.alignment = .center
-            let font = UIFont(name: t.fontName, size: t.size) ?? .systemFont(ofSize: t.size, weight: .bold)
-            func measure(_ s: NSAttributedString) -> CGRect {
-                let b = s.boundingRect(with: CGSize(width: r.width * 0.96, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-                return CGRect(x: r.width * 0.02, y: (r.height - b.height) / 2, width: r.width * 0.96, height: b.height + 2)
-            }
-            let base: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: para]
-            if t.strokeWidth > 0 {
-                let s = NSAttributedString(string: t.string, attributes: base.merging([.strokeColor: UIColor(t.strokeColor), .foregroundColor: UIColor(t.strokeColor), .strokeWidth: t.strokeWidth / t.size * 200]) { $1 })
-                s.draw(with: measure(s), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-            }
-            let s = NSAttributedString(string: t.string, attributes: base.merging([.foregroundColor: UIColor(t.color)]) { $1 })
-            s.draw(with: measure(s), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         case .shape(let s):
             UIColor(s.fill).setFill()
             switch s.kind {

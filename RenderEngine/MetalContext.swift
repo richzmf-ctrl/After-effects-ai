@@ -1,5 +1,6 @@
 import CoreVideo
 import Metal
+import ZMFCore
 
 enum RenderError: LocalizedError {
     case noMetal, missingKernel(String), outOfMemory, gpu(String)
@@ -41,6 +42,41 @@ final class MetalContext {
         return p
     }
 
+    private var particlePipelines: [Bool: MTLRenderPipelineState] = [:]
+
+    /// Premultiplied output either adds light or covers what is behind it.
+    func particlePipeline(additive: Bool) throws -> MTLRenderPipelineState {
+        if let p = particlePipelines[additive] { return p }
+        guard let v = library.makeFunction(name: "particleVertex"), let f = library.makeFunction(name: "particleFragment") else { throw RenderError.missingKernel("particles") }
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = v; d.fragmentFunction = f
+        let c = d.colorAttachments[0]!
+        c.pixelFormat = Self.workingFormat
+        c.isBlendingEnabled = true
+        c.sourceRGBBlendFactor = .one; c.sourceAlphaBlendFactor = .one
+        c.destinationRGBBlendFactor = additive ? .one : .oneMinusSourceAlpha; c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        let p = try device.makeRenderPipelineState(descriptor: d)
+        particlePipelines[additive] = p
+        return p
+    }
+
+    /// A lookup table as a filterable 3D texture covering 0…1.
+    func texture(_ l: CubeLUT) throws -> MTLTexture {
+        let n = l.size, d = MTLTextureDescriptor()
+        d.textureType = .type3D; d.pixelFormat = .rgba16Unorm; d.width = n; d.height = n; d.depth = n; d.usage = .shaderRead; d.storageMode = .shared
+        guard let t = device.makeTexture(descriptor: d) else { throw RenderError.outOfMemory }
+        let plain = l.domainMin == [0, 0, 0] && l.domainMax == [1, 1, 1]
+        var px = [UInt16](repeating: .max, count: n * n * n * 4)
+        for b in 0..<n { for g in 0..<n { for r in 0..<n {
+            let i = (b * n + g) * n + r
+            // Tables made for another input range are resampled to 0…1.
+            let c: [Double] = plain ? (0..<3).map { Double(l.values[i * 3 + $0]) } : l.color(Double(r) / Double(n - 1), Double(g) / Double(n - 1), Double(b) / Double(n - 1))
+            for k in 0..<3 { px[i * 4 + k] = UInt16(min(max(c[k], 0), 1) * 65535 + 0.5) }
+        } } }
+        px.withUnsafeBytes { t.replace(region: MTLRegionMake3D(0, 0, 0, n, n, n), mipmapLevel: 0, slice: 0, withBytes: $0.baseAddress!, bytesPerRow: n * 8, bytesPerImage: n * n * 8) }
+        return t
+    }
+
     // MARK: Textures
 
     private func key(_ w: Int, _ h: Int, _ f: MTLPixelFormat) -> String { "\(w)x\(h)-\(f.rawValue)" }
@@ -49,7 +85,7 @@ final class MetalContext {
         let k = key(w, h, format)
         if let t = pool[k]?.popLast() { poolBytes -= t.allocatedSize; return t }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: max(1, w), height: max(1, h), mipmapped: false)
-        d.usage = [.shaderRead, .shaderWrite]
+        d.usage = [.shaderRead, .shaderWrite, .renderTarget]
         d.storageMode = .private
         guard let t = device.makeTexture(descriptor: d) else { throw RenderError.outOfMemory }
         return t

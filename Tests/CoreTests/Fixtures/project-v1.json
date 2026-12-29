@@ -1,0 +1,405 @@
+{
+  "assets" : [
+
+  ],
+  "compositions" : [
+    {
+      "background" : {
+        "a" : 1,
+        "b" : 0,
+        "g" : 0,
+        "r" : 0
+      },
+      "durationFrames" : 90,
+      "frameRate" : 30,
+      "height" : 1920,
+      "id" : "B795036D-50D9-49B2-A850-3545F28FBC70",
+      "layers" : [
+        {
+          "blendMode" : "normal",
+          "content" : {
+            "text" : {
+              "_0" : {
+                "color" : {
+                  "a" : 1,
+                  "b" : 1,
+                  "g" : 1,
+                  "r" : 1
+                },
+                "fontName" : "HelveticaNeue-Bold",
+                "size" : 96,
+                "string" : "Hello",
+                "strokeColor" : {
+                  "a" : 1,
+                  "b" : 0,
+                  "g" : 0,
+                  "r" : 0
+                },
+                "strokeWidth" : 0
+              }
+            }
+          },
+          "ducksUnderVoice" : false,
+          "durationFrames" : 90,
+          "effects" : [
+
+          ],
+          "fadeInFrames" : 0,
+          "fadeOutFrames" : 0,
+          "fit" : "fill",
+          "focusX" : 0.5,
+          "focusY" : 0.5,
+          "id" : "3C7DD24B-11E5-4918-936E-D60F67B2E9ED",
+          "interpolation" : "nearest",
+          "isLocked" : false,
+          "isMuted" : false,
+          "isReconstructionLocked" : false,
+          "isSolo" : false,
+          "isVisible" : true,
+          "isVoiceover" : false,
+          "masks" : [
+            {
+              "centerX" : 0.25,
+              "centerY" : 0.5,
+              "feather" : 0.1,
+              "height" : 0.6,
+              "id" : "B428A680-0E6D-48D3-BE75-94AD26C3B799",
+              "inverted" : false,
+              "shape" : "ellipse",
+              "width" : 0.6
+            },
+            {
+              "centerX" : 0.5,
+              "centerY" : 0.5,
+              "feather" : 0.05,
+              "height" : 0.6,
+              "id" : "7B262A87-93DD-4780-A5BE-3227270466C7",
+              "inverted" : false,
+              "shape" : "rectangle",
+              "width" : 0.6
+            }
+          ],
+          "motionBlur" : false,
+          "name" : "Title",
+          "shutterAngle" : 180,
+          "sourceStart" : 0,
+          "speed" : 1,
+          "startFrame" : 0,
+          "transform" : {
+            "anchorX" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "anchorY" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "opacity" : {
+              "base" : 100,
+              "keyframes" : [
+
+              ]
+            },
+            "positionX" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "positionY" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "rotation" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "scale" : {
+              "base" : 50,
+              "keyframes" : [
+                {
+                  "curve" : {
+                    "bezier" : {
+                      "x1" : 0.33,
+                      "x2" : 0.67,
+                      "y1" : 0,
+                      "y2" : 1
+                    }
+                  },
+                  "frame" : 0,
+                  "id" : "4EF59380-7513-4C5D-9D40-CD3F127F8455",
+                  "value" : 50
+                },
+                {
+                  "curve" : {
+                    "linear" : {
+
+                    }
+                  },
+                  "frame" : 30,
+                  "id" : "412B332B-AD86-4026-A0F0-AD8043A10963",
+                  "value" : 120
+                }
+              ]
+            },
+            "scaleX" : {
+              "base" : 100,
+              "keyframes" : [
+
+              ]
+            },
+            "scaleY" : {
+              "base" : 100,
+              "keyframes" : [
+
+              ]
+            }
+          },
+          "volume" : {
+            "base" : 100,
+            "keyframes" : [
+
+            ]
+          }
+        },
+        {
+          "blendMode" : "screen",
+          "content" : {
+            "shape" : {
+              "_0" : {
+                "cornerRadius" : 0,
+                "fill" : {
+                  "a" : 1,
+                  "b" : 0.96,
+                  "g" : 0.36,
+                  "r" : 0.55
+                },
+                "height" : 400,
+                "kind" : "star",
+                "width" : 400
+              }
+            }
+          },
+          "ducksUnderVoice" : false,
+          "durationFrames" : 40,
+          "effects" : [
+            {
+              "enabled" : true,
+              "id" : "AB567E01-2090-4FAC-B7F2-6AF6AC147533",
+              "parameters" : {
+                "intensity" : {
+                  "base" : 0.4,
+                  "keyframes" : [
+
+                  ]
+                }
+              },
+              "type" : "glow"
+            }
+          ],
+          "fadeInFrames" : 0,
+          "fadeOutFrames" : 0,
+          "fit" : "fill",
+          "focusX" : 0.5,
+          "focusY" : 0.5,
+          "id" : "769C6322-2ED2-4BB1-B127-1AB254B47BE3",
+          "interpolation" : "nearest",
+          "isLocked" : false,
+          "isMuted" : false,
+          "isReconstructionLocked" : false,
+          "isSolo" : false,
+          "isVisible" : true,
+          "isVoiceover" : false,
+          "masks" : [
+
+          ],
+          "motionBlur" : false,
+          "name" : "Box",
+          "parentID" : "3C7DD24B-11E5-4918-936E-D60F67B2E9ED",
+          "shutterAngle" : 180,
+          "sourceStart" : 0,
+          "speed" : 1,
+          "startFrame" : 10,
+          "transform" : {
+            "anchorX" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "anchorY" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "opacity" : {
+              "base" : 100,
+              "keyframes" : [
+
+              ]
+            },
+            "positionX" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "positionY" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "rotation" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "scale" : {
+              "base" : 100,
+              "keyframes" : [
+
+              ]
+            },
+            "scaleX" : {
+              "base" : 100,
+              "keyframes" : [
+
+              ]
+            },
+            "scaleY" : {
+              "base" : 100,
+              "keyframes" : [
+
+              ]
+            }
+          },
+          "volume" : {
+            "base" : 100,
+            "keyframes" : [
+
+            ]
+          }
+        },
+        {
+          "blendMode" : "normal",
+          "content" : {
+            "null" : {
+
+            }
+          },
+          "ducksUnderVoice" : false,
+          "durationFrames" : 90,
+          "effects" : [
+
+          ],
+          "fadeInFrames" : 0,
+          "fadeOutFrames" : 0,
+          "fit" : "fill",
+          "focusX" : 0.5,
+          "focusY" : 0.5,
+          "id" : "B610E0C6-6C9B-4C21-B0DA-DF7E221354BB",
+          "interpolation" : "nearest",
+          "isLocked" : false,
+          "isMuted" : false,
+          "isReconstructionLocked" : false,
+          "isSolo" : false,
+          "isVisible" : true,
+          "isVoiceover" : false,
+          "masks" : [
+
+          ],
+          "motionBlur" : false,
+          "name" : "Null",
+          "shutterAngle" : 180,
+          "sourceStart" : 0,
+          "speed" : 1,
+          "startFrame" : 0,
+          "transform" : {
+            "anchorX" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "anchorY" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "opacity" : {
+              "base" : 100,
+              "keyframes" : [
+
+              ]
+            },
+            "positionX" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "positionY" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "rotation" : {
+              "base" : 0,
+              "keyframes" : [
+
+              ]
+            },
+            "scale" : {
+              "base" : 100,
+              "keyframes" : [
+
+              ]
+            },
+            "scaleX" : {
+              "base" : 100,
+              "keyframes" : [
+
+              ]
+            },
+            "scaleY" : {
+              "base" : 100,
+              "keyframes" : [
+
+              ]
+            }
+          },
+          "volume" : {
+            "base" : 100,
+            "keyframes" : [
+
+            ]
+          }
+        }
+      ],
+      "markers" : [
+
+      ],
+      "name" : "Main",
+      "width" : 1080
+    }
+  ],
+  "created" : "2023-11-14T22:13:20Z",
+  "id" : "261500F6-9CED-442A-8928-6552E4032C83",
+  "mainCompositionID" : "B795036D-50D9-49B2-A850-3545F28FBC70",
+  "modified" : "2023-11-14T22:13:20Z",
+  "name" : "Old project",
+  "schemaVersion" : 1
+}

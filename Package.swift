@@ -21,6 +21,6 @@ let package = Package(
                                                         "project.yml", "README.md", "FEATURE_STATUS.md", "THIRD_PARTY_LICENSES.md"],
                 sources: engine, swiftSettings: [.unsafeFlags(["-O"])]),
         .executableTarget(name: "zmf-analyze", dependencies: ["ZMFCore"], path: "Scripts/zmf-analyze"),
-        .testTarget(name: "ZMFCoreTests", dependencies: ["ZMFCore"], path: "Tests/CoreTests", swiftSettings: [.unsafeFlags(["-O"], .when(platforms: [.linux]))]),
+        .testTarget(name: "ZMFCoreTests", dependencies: ["ZMFCore"], path: "Tests/CoreTests", resources: [.copy("Fixtures")], swiftSettings: [.unsafeFlags(["-O"], .when(platforms: [.linux]))]),
     ]
 )

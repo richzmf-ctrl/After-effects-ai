@@ -79,7 +79,7 @@ import Testing
         var p = testProject()
         p.schemaVersion = 99
         let d = try ProjectArchive.encode(p)
-        #expect(throws: ProjectArchiveError.newerSchema(found: 99, supported: 1)) { try ProjectArchive.decode(d) }
+        #expect(throws: ProjectArchiveError.newerSchema(found: 99, supported: 2)) { try ProjectArchive.decode(d) }
         #expect(throws: ProjectArchiveError.notAProject) { try ProjectArchive.decode(Data("hi".utf8)) }
         var q = testProject()
         q.assets[0].fileName = "../../etc/passwd"

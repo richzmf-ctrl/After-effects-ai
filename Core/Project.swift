@@ -3,7 +3,7 @@ import Foundation
 /// Root document. All composition-side times are in frames of the owning
 /// composition; all source-media times are in seconds.
 public struct Project: Codable, Equatable, Sendable, Identifiable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
 
     public var schemaVersion = Project.currentSchemaVersion
     public var id = UUID()
@@ -36,7 +36,7 @@ public struct Project: Codable, Equatable, Sendable, Identifiable {
     public func composition(_ id: UUID) -> Composition? { compositions.first { $0.id == id } }
 }
 
-public enum MediaKind: String, Codable, Sendable, CaseIterable { case video, image, audio }
+public enum MediaKind: String, Codable, Sendable, CaseIterable { case video, image, audio, model }
 
 public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
     public var id = UUID()
@@ -94,6 +94,10 @@ public struct Composition: Codable, Equatable, Sendable, Identifiable {
     /// Bottom-most layer first: drawing order.
     public var layers: [Layer] = []
     public var markers: [Marker] = []
+    /// Loudness per frame, 0…1, measured from the soundtrack. Expressions read
+    /// these as `audio` and `bass`; particles can react to them.
+    public var audioLevels: [Float]?
+    public var bassLevels: [Float]?
 
     public init(name: String, width: Int = 1080, height: Int = 1920, frameRate: Double = 30, durationFrames: Int = 300) {
         self.name = name
@@ -117,7 +121,41 @@ public struct TextSpec: Codable, Equatable, Sendable, Hashable {
     public var color = RGBA.white
     public var strokeColor = RGBA.black
     public var strokeWidth = 0.0
+    /// Extra space between characters, thousandths of the font size.
+    public var tracking = 0.0
+    /// Multiple of the font's natural line height.
+    public var lineSpacing = 1.0
+    public var alignment = Alignment.center
+    /// Per-character, word or line animation.
+    public var animator: TextAnimator?
+    /// Depth of real 3D text in pixels; 0 is flat.
+    public var extrusion = 0.0
+    public enum Alignment: String, Codable, Sendable, CaseIterable { case left, center, right }
     public init(_ string: String) { self.string = string }
+}
+
+/// A camera's pose is its layer transform: position is an offset from the
+/// default viewpoint (where the z = 0 plane fills the frame 1:1) and scale is zoom.
+public struct CameraSpec: Codable, Equatable, Sendable, Hashable {
+    /// Vertical field of view in degrees.
+    public var fieldOfView = 39.6
+    public var depthOfField = false
+    /// Pixels in front of (−) or behind (+) the z = 0 plane.
+    public var focus = 0.0
+    /// Blur in pixels for a layer 1000 px away from the focus plane.
+    public var aperture = 20.0
+    public init() {}
+}
+
+public struct LightSpec: Codable, Equatable, Sendable, Hashable {
+    public enum Kind: String, Codable, Sendable, CaseIterable { case ambient, point }
+    public var kind: Kind
+    public var color = RGBA.white
+    /// 1 = full strength.
+    public var intensity = 1.0
+    /// Distance in pixels at which a point light has faded to half; 0 never fades.
+    public var falloff = 0.0
+    public init(_ kind: Kind) { self.kind = kind }
 }
 
 public struct ShapeSpec: Codable, Equatable, Sendable, Hashable {
@@ -142,10 +180,15 @@ public enum LayerContent: Codable, Equatable, Sendable {
     case composition(id: UUID)
     /// A reference clip slot with no footage yet. Renders as a labelled card.
     case placeholder(label: String)
+    case particles(ParticleSpec)
+    case camera(CameraSpec)
+    case light(LightSpec)
+    /// USDZ, OBJ or similar, drawn by SceneKit.
+    case model(assetID: UUID)
 
     public var assetID: UUID? {
         switch self {
-        case .video(let id), .image(let id), .audio(let id): return id
+        case .video(let id), .image(let id), .audio(let id), .model(let id): return id
         default: return nil
         }
     }
@@ -160,6 +203,7 @@ public enum LayerContent: Codable, Equatable, Sendable {
 public enum BlendMode: String, Codable, Sendable, CaseIterable {
     // Order matches the switch in Shaders.metal.
     case normal, add, screen, multiply, overlay, softLight, hardLight, difference, darken, lighten, colorDodge, colorBurn
+    case exclusion, subtract, divide, linearBurn, linearLight, vividLight, pinLight, hue, saturation, color, luminosity
     public var shaderIndex: Int { BlendMode.allCases.firstIndex(of: self)! }
 }
 
@@ -173,13 +217,53 @@ public struct TrackMatte: Codable, Equatable, Sendable {
 
 /// Geometry is normalised to the layer (0…1).
 public struct Mask: Codable, Equatable, Sendable, Identifiable {
-    public enum Shape: String, Codable, Sendable, CaseIterable { case rectangle, ellipse }
+    public enum Shape: String, Codable, Sendable, CaseIterable { case rectangle, ellipse, path }
+    /// How this mask combines with the ones above it in the list.
+    public enum Mode: String, Codable, Sendable, CaseIterable { case add, subtract, intersect }
+    public enum Property: String, Codable, Sendable, CaseIterable {
+        case centerX, centerY, width, height, feather, expansion, opacity
+        public var title: String {
+            switch self {
+            case .centerX: "Centre X"
+            case .centerY: "Centre Y"
+            case .width: "Width"
+            case .height: "Height"
+            case .feather: "Feather"
+            case .expansion: "Expansion"
+            case .opacity: "Opacity"
+            }
+        }
+        public var range: ClosedRange<Double> {
+            switch self { case .width, .height: 0...2; case .expansion: -0.5...0.5; default: 0...1 }
+        }
+    }
     public var id = UUID()
     public var shape: Shape
-    public var centerX = 0.5, centerY = 0.5, width = 0.6, height = 0.6
-    public var feather = 0.05
+    public var mode = Mode.add
+    public var centerX = AnimatedValue(0.5), centerY = AnimatedValue(0.5), width = AnimatedValue(0.6), height = AnimatedValue(0.6)
+    public var feather = AnimatedValue(0.05), expansion = AnimatedValue(0), opacity = AnimatedValue(1)
     public var inverted = false
+    /// Outline of a drawn mask as x, y pairs around (0.5, 0.5) at 100% size.
+    public var points: [Double] = []
     public init(shape: Shape) { self.shape = shape }
+
+    /// A closed outline drawn by hand, thinned to at most `limit` corners.
+    public init(path raw: [(x: Double, y: Double)], limit: Int = 48) {
+        shape = .path
+        let step = max(1, Int((Double(raw.count) / Double(limit)).rounded(.up)))
+        points = stride(from: 0, to: raw.count, by: step).flatMap { [raw[$0].x, raw[$0].y] }
+        // Size is a multiplier of the drawn outline.
+        width = AnimatedValue(1); height = AnimatedValue(1); feather = AnimatedValue(0.01)
+    }
+
+    public subscript(_ p: Property) -> AnimatedValue {
+        get {
+            switch p { case .centerX: centerX; case .centerY: centerY; case .width: width; case .height: height; case .feather: feather; case .expansion: expansion; case .opacity: opacity }
+        }
+        set {
+            switch p { case .centerX: centerX = newValue; case .centerY: centerY = newValue; case .width: width = newValue; case .height: height = newValue; case .feather: feather = newValue; case .expansion: expansion = newValue; case .opacity: opacity = newValue }
+        }
+    }
 }
 
 public enum FrameInterpolationMode: String, Codable, Sendable, CaseIterable {
@@ -201,6 +285,8 @@ public struct Effect: Codable, Equatable, Sendable, Identifiable {
     public var parameters: [String: AnimatedValue]
     /// 0…1 when produced by reference analysis.
     public var confidence: Double?
+    /// File in the project's media folder, for effects that need one (LUTs).
+    public var resource: String?
 
     public init(type: String, parameters: [String: AnimatedValue] = [:], confidence: Double? = nil) {
         self.type = type
@@ -215,6 +301,10 @@ public struct Effect: Codable, Equatable, Sendable, Identifiable {
 
 public enum TransformProperty: String, Codable, Sendable, CaseIterable, Hashable {
     case anchorX, anchorY, positionX, positionY, scale, scaleX, scaleY, rotation, opacity
+    case skewX, skewY, positionZ, rotationX, rotationY
+
+    /// Only meaningful on 3D layers, cameras and lights.
+    public var is3D: Bool { self == .positionZ || self == .rotationX || self == .rotationY }
 
     public var title: String {
         switch self {
@@ -227,12 +317,17 @@ public enum TransformProperty: String, Codable, Sendable, CaseIterable, Hashable
         case .scaleY: "Stretch Y"
         case .rotation: "Rotation"
         case .opacity: "Opacity"
+        case .skewX: "Skew X"
+        case .skewY: "Skew Y"
+        case .positionZ: "Position Z"
+        case .rotationX: "Rotation X"
+        case .rotationY: "Rotation Y"
         }
     }
     public var unit: String {
         switch self {
         case .scale, .scaleX, .scaleY, .opacity: "%"
-        case .rotation: "°"
+        case .rotation, .rotationX, .rotationY, .skewX, .skewY: "°"
         default: "px"
         }
     }
@@ -246,6 +341,10 @@ public struct Transform: Codable, Equatable, Sendable {
     public var scale = AnimatedValue(100), scaleX = AnimatedValue(100), scaleY = AnimatedValue(100)
     public var rotation = AnimatedValue(0)
     public var opacity = AnimatedValue(100)
+    public var skewX = AnimatedValue(0), skewY = AnimatedValue(0)
+    /// Positive is away from the viewer.
+    public var positionZ = AnimatedValue(0)
+    public var rotationX = AnimatedValue(0), rotationY = AnimatedValue(0)
     public init() {}
 
     public subscript(_ p: TransformProperty) -> AnimatedValue {
@@ -260,6 +359,11 @@ public struct Transform: Codable, Equatable, Sendable {
             case .scaleY: scaleY
             case .rotation: rotation
             case .opacity: opacity
+            case .skewX: skewX
+            case .skewY: skewY
+            case .positionZ: positionZ
+            case .rotationX: rotationX
+            case .rotationY: rotationY
             }
         }
         set {
@@ -273,6 +377,11 @@ public struct Transform: Codable, Equatable, Sendable {
             case .scaleY: scaleY = newValue
             case .rotation: rotation = newValue
             case .opacity: opacity = newValue
+            case .skewX: skewX = newValue
+            case .skewY: skewY = newValue
+            case .positionZ: positionZ = newValue
+            case .rotationX: rotationX = newValue
+            case .rotationY: rotationY = newValue
             }
         }
     }
@@ -308,11 +417,21 @@ public struct Layer: Codable, Equatable, Sendable, Identifiable {
     public var isVisible = true
     public var isLocked = false
     public var isSolo = false
+    /// Hidden from the timeline while "hide shy layers" is on.
+    public var isShy = false
+    /// Colour tag in the timeline; 0 follows the layer type.
+    public var label = 0
+    /// Placed in 3D space and seen through the camera.
+    public var is3D = false
+    /// Keyed by `PropertyPath.key`.
+    public var expressions: [String: String] = [:]
     /// A locked section survives "regenerate from reference".
     public var isReconstructionLocked = false
     public var motionBlur = false
     /// Degrees; 180 is film-standard.
     public var shutterAngle = 180.0
+    /// Shifts the shutter against the frame, in degrees; 0 is centred.
+    public var shutterPhase = 0.0
 
     public var volume = AnimatedValue(100)
     public var isMuted = false
@@ -321,6 +440,7 @@ public struct Layer: Codable, Equatable, Sendable, Identifiable {
     /// Lower this layer's volume while voiceover layers are speaking.
     public var ducksUnderVoice = false
     public var isVoiceover = false
+    public var audioEffects: AudioEffects?
 
     /// Index into `ReferenceBlueprint.shots` this layer reconstructs.
     public var referenceShot: Int?

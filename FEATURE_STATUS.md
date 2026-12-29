@@ -2,7 +2,7 @@
 
 **Nothing here has been run on a physical iPhone or iPad.** Tests run on Linux and in the iPhone 16 Pro simulator on GitHub.
 
-**Test results for this version:** all 97 engine tests and all 25 rendering tests pass on build 10 (commit `50a19b6`), including every effect, every style and the ten-second sample. The five interface tests passed on build 9 (`9a4190f`): the auto editor, recreating a reference edit, a finished export, the 3D tools and every screen. They are still waiting for a Mac runner on build 10, which differs from build 9 only in how 3D objects turn and in the soft light formula.
+**Test results for this version:** everything passes on build 10 (commit `50a19b6`): 97 engine tests, 25 rendering tests (every effect, every style, the ten-second sample) and five interface tests (the auto editor, recreating a reference edit, a finished export, the 3D tools and every screen).
 
 | Status | Meaning |
 | --- | --- |

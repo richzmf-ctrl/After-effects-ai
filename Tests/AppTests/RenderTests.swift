@@ -111,7 +111,8 @@ final class RenderTests: RenderTestCase {
         // Full ambient light shows the colour as chosen: this fails if gamma is handled wrongly.
         XCTAssertEqual(Double(v.r), 128, accuracy: 24, "\(v)")
         p.main.layers[0].transform.rotationY = AnimatedValue(50)
-        XCTAssertGreaterThan(mean(front, try await r.render(p, p.main, frame: 0, settings: RenderSettings())), 3)
+        let side = try await r.render(p, p.main, frame: 0, settings: RenderSettings())
+        XCTAssertGreaterThan(mean(front, side), 3)
 
         // A cube from an OBJ file.
         let url = folder.appendingPathComponent("cube.obj")
@@ -133,7 +134,12 @@ final class RenderTests: RenderTestCase {
     func testTextAnimatesByLetter() async throws {
         var t = TextSpec("ABCDEF"); t.size = 30; t.animator = TextAnimator(.typewriter, stagger: 0.1, duration: 0.03)
         let l = Layer(name: "T", content: .text(t), durationFrames: 60), p = comp([l], w: 200, h: 60, frames: 60), r = try renderer()
-        func ink(_ f: Double) async throws -> Int { let d = try await r.render(p, p.main, frame: f, settings: RenderSettings()).bytes(); return stride(from: 1, to: d.count, by: 4).reduce(0) { $0 + (d[$1] > 128 ? 1 : 0) } }
+        func ink(_ f: Double) async throws -> Int {
+            let d = try await r.render(p, p.main, frame: f, settings: RenderSettings()).bytes()
+            var n = 0
+            for i in stride(from: 1, to: d.count, by: 4) where d[i] > 128 { n += 1 }
+            return n
+        }
         let a = try await ink(4), b = try await ink(12), c = try await ink(40)
         XCTAssertGreaterThan(a, 0); XCTAssertGreaterThan(b, a + 20); XCTAssertGreaterThan(c, b + 20)
     }
@@ -237,7 +243,9 @@ final class RenderTests: RenderTestCase {
             var seen = 0.0
             for t in [0.2, 0.55] {
                 let f = try await r.render(p, p.main, frame: (Double(p.main.durationFrames) * t).rounded(), settings: RenderSettings(scale: 0.2, motionBlurSamples: 4, flow: .fast)), d = f.bytes()
-                seen = max(seen, stride(from: 1, to: d.count, by: 4).reduce(0.0) { $0 + Double(d[$1]) } / Double(d.count / 4))
+                var sum = 0.0
+                for i in stride(from: 1, to: d.count, by: 4) { sum += Double(d[i]) }
+                seen = max(seen, sum / Double(d.count / 4))
             }
             XCTAssertGreaterThan(seen, 8, "\(style.name) is black")
         }
@@ -271,9 +279,13 @@ final class RenderTests: RenderTestCase {
         XCTAssertEqual(r.frameCount, 180)
         for i in [0, 28, 29, 30, 31, 59, 60, 61, 119, 120, 150, 179] {
             let f = try XCTUnwrap(AnalysisService.analysisFrame(try XCTUnwrap(try r.frame(i))))
-            let row = (0..<f.width).map { Double(f.rgba[(f.height / 2 * f.width + $0) * 4]) }, sum = row.reduce(0, +)
-            let x = zip(row, 0..<f.width).reduce(0.0) { $0 + $1.0 * (Double($1.1) + 0.5) } / max(1, sum) * 240 / Double(f.width)
-            XCTAssertEqual(x, 30 + Double(i), accuracy: 2, "frame \(i)")
+            var sum = 0.0, weighted = 0.0
+            for x in 0..<f.width {
+                let v = Double(f.rgba[(f.height / 2 * f.width + x) * 4])
+                sum += v; weighted += v * (Double(x) + 0.5)
+            }
+            let centre: Double = weighted / max(1, sum) * 240 / Double(f.width)
+            XCTAssertEqual(centre, 30 + Double(i), accuracy: 2, "frame \(i)")
         }
     }
 
@@ -329,11 +341,17 @@ final class RenderTests: RenderTestCase {
         let reader = try await VideoFrameReader(url: out, maxSide: 240)
         func average(_ i: Int) throws -> [Double] {
             let f = try XCTUnwrap(AnalysisService.analysisFrame(try XCTUnwrap(try reader.frame(i))))
-            return (0..<3).map { k in stride(from: k, to: f.rgba.count, by: 4).reduce(0.0) { $0 + Double(f.rgba[$1]) } / Double(f.rgba.count / 4) }
+            var sum = [0.0, 0.0, 0.0]
+            for i in stride(from: 0, to: f.rgba.count, by: 4) { for k in 0..<3 { sum[k] += Double(f.rgba[i + k]) } }
+            return sum.map { $0 / Double(f.rgba.count / 4) }
         }
         let shots = try [40, 110, 190, 260].map(average)
         XCTAssertGreaterThan(shots[0][0], shots[0][2], "the first clip is warm"); XCTAssertGreaterThan(shots[1][2], shots[1][0], "the second is blue")
-        for i in 0..<3 { XCTAssertGreaterThan(zip(shots[i], shots[i + 1]).map { abs($0 - $1) }.max()!, 6, "shots \(i) and \(i + 1)") }
+        for i in 0..<3 {
+            var most = 0.0
+            for k in 0..<3 { most = max(most, abs(shots[i][k] - shots[i + 1][k])) }
+            XCTAssertGreaterThan(most, 6, "shots \(i) and \(i + 1)")
+        }
         let heard = try await AudioDecoder.pcm(for: out, id: UUID()), pcm = try XCTUnwrap(heard), (x, rate) = AudioDecoder.analysisSamples(pcm)
         XCTAssertEqual(AudioAnalyzer.analyze(x, sampleRate: rate).bpm, 120, accuracy: 3)
         let still = try await renderer().render(p, p.main, frame: 45, settings: RenderSettings(scale: 0.5))

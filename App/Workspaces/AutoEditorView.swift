@@ -71,7 +71,7 @@ struct AutoEditorView: View {
                         Text(a.name).font(.subheadline).lineLimit(1); Spacer()
                         Text(a.kind == .image ? "Photo" : timecode(a.duration)).font(.caption).foregroundStyle(.secondary)
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).accessibilityIdentifier("media-\(a.name)")
             }
             MenuRow("Music", selection: Binding(get: { musicID }, set: { musicID = $0; pickedMusic = true })) { Text("None").tag(UUID?.none); ForEach(session.music) { Text($0.name).tag(Optional($0.id)) } }
             if clips.isEmpty { Text("Add at least one video or photo. With music, cuts land on its beats.").font(.footnote).foregroundStyle(.secondary) }

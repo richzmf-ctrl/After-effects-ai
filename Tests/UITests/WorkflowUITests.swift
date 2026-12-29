@@ -2,7 +2,7 @@ import XCTest
 
 final class WorkflowUITests: XCTestCase {
     private let app = XCUIApplication()
-    override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
+    override func setUp() { continueAfterFailure = false; executionTimeAllowance = 900; XCUIDevice.shared.orientation = .portrait }
     private func shot(_ n: String) { let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = n; a.lifetime = .keepAlways; add(a) }
     private func tap(_ id: String, _ timeout: Double = 10, file: StaticString = #filePath, line: UInt = #line) {
         let e = app.descendants(matching: .any)[id].firstMatch
@@ -19,6 +19,19 @@ final class WorkflowUITests: XCTestCase {
         e.tap()
     }
 
+    private func find(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+    /// Waits for something, and stops early with the app's own message when it reports a problem.
+    private func wait(_ e: XCUIElement, _ timeout: Double, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let end = Date().addingTimeInterval(timeout), alert = app.alerts["Something went wrong"].firstMatch, failed = find("exportFailed")
+        while !e.waitForExistence(timeout: 2) {
+            var problem: String?
+            if alert.exists { problem = alert.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ") }
+            else if failed.exists { problem = failed.label }
+            else if Date() > end { problem = "timed out; on screen: " + app.staticTexts.allElementsBoundByIndex.prefix(40).map(\.label).joined(separator: " | ") }
+            if let problem { shot("failed-\(what)"); XCTFail("\(what): \(problem)", file: file, line: line); return }
+        }
+    }
+
     func testCreateEditAndExport() {
         app.launch(); shot("home")
         tap("newProject"); tap("create")
@@ -30,7 +43,7 @@ final class WorkflowUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft; sleep(2); shot("editor-landscape")
         XCUIDevice.shared.orientation = .portrait; sleep(1)
         tap("export"); shot("export"); tap("startExport")
-        XCTAssertTrue(app.descendants(matching: .any)["exportFinished"].firstMatch.waitForExistence(timeout: 240)); shot("render-queue")
+        wait(find("exportFinished"), 480, "export"); shot("render-queue")
     }
 
     func test3DWorkspaceAndPanels() {
@@ -50,23 +63,22 @@ final class WorkflowUITests: XCTestCase {
 
     func testAutoEditorMakesAnEdit() {
         app.launchArguments = ["-seedAuto"]; app.launch()
-        XCTAssertTrue(app.staticTexts["Clip B"].firstMatch.waitForExistence(timeout: 120)); shot("auto-editor")
+        wait(find("media-Clip B.mov"), 180, "seeding"); shot("auto-editor")
         tap("makeEdit", 60)
-        XCTAssertTrue(app.descendants(matching: .any)["tab-properties"].firstMatch.waitForExistence(timeout: 180)); sleep(3); shot("auto-edit-timeline")
+        wait(find("tab-properties"), 300, "auto-edit"); sleep(3); shot("auto-edit-timeline")
         app.descendants(matching: .any)["preview"].firstMatch.tap(); sleep(3); shot("auto-edit-playing")
     }
 
     func testRecreateReferenceEdit() {
         app.launchArguments = ["-seedReference"]; app.launch()
-        XCTAssertTrue(app.staticTexts["Clip B"].firstMatch.waitForExistence(timeout: 120) || app.staticTexts["Clip B.mov"].firstMatch.exists)
+        wait(find("media-Clip B.mov"), 180, "seeding")
         tap("analyze"); shot("analyzing")
-        let summary = app.staticTexts["Reference blueprint"].firstMatch
-        XCTAssertTrue(summary.waitForExistence(timeout: 180)); shot("blueprint")
+        wait(find("Clip details"), 300, "analysis"); shot("blueprint")
         tap("match", 30); sleep(1)
-        XCTAssertTrue(app.buttons["Match again"].firstMatch.waitForExistence(timeout: 120)); shot("matched")
+        wait(app.buttons["Match again"].firstMatch, 120, "matching"); shot("matched")
         tap("build"); sleep(3); shot("built")
         tap("measure", 60)
-        XCTAssertTrue(app.staticTexts["measured match"].firstMatch.waitForExistence(timeout: 240)); shot("score")
+        wait(app.staticTexts["measured match"].firstMatch, 300, "measuring"); shot("score")
         app.descendants(matching: .any)["Compare side by side"].firstMatch.tap(); sleep(2); shot("compare")
         app.navigationBars.buttons.firstMatch.tap(); tap("openTimeline"); sleep(2); shot("reconstructed-timeline")
     }

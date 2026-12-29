@@ -89,7 +89,7 @@ struct ReferenceWorkflowView: View {
         ForEach(session.project.assets.filter { $0.id != session.project.referenceAssetID }) { a in
             HStack {
                 Image(systemName: a.kind.icon).foregroundStyle(Theme.accent)
-                Text(a.name).font(.subheadline).lineLimit(1); Spacer()
+                Text(a.name).font(.subheadline).lineLimit(1).accessibilityIdentifier("media-\(a.name)"); Spacer()
                 Text(a.kind == .image ? "Photo" : a.kind == .model ? "3D model" : timecode(a.duration)).font(.caption).foregroundStyle(.secondary)
             }
         }

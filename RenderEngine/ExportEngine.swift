@@ -180,28 +180,34 @@ enum ExportEngine {
 
         let movie = AVMutableComposition()
         guard let picture = movie.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw ExportError.failed("the pieces could not be joined") }
+        // Tracks don't keep their files open, so hold on to them until everything is joined.
+        var open: [AVURLAsset] = []
         for start in stride(from: 0, to: total, by: length) {
             let end = min(total, start + length)
             let u = try await piece(String(format: "part-%05d.mov", start / length)) { draft in
                 try await write(project, comp, nil, renderer, s, draft, as: .mov, frames: start..<end) { progress((Double(start) + $0 * Double(end - start)) / Double(total) * 0.97) }
             }
             progress(Double(end) / Double(total) * 0.97)
-            guard let t = try await AVURLAsset(url: u).loadTracks(withMediaType: .video).first else { throw ExportError.failed("a piece is damaged") }
+            let asset = AVURLAsset(url: u)
+            open.append(asset)
+            guard let t = try await asset.loadTracks(withMediaType: .video).first else { throw ExportError.failed("a piece is damaged") }
             try picture.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeSubtract(time(end), time(start))), of: t, at: time(start))
         }
         if let mixer {
             var sound = s
             sound.format = s.format == .prores422 || s.format == .prores4444 ? .wav : .m4a
             let u = try await piece("sound.\(sound.fileExtension)") { try await write(project, comp, mixer, nil, sound, $0) { _ in } }
-            let asset = AVURLAsset(url: u)
+            let asset = AVURLAsset(url: u), length = try await asset.load(.duration)
+            open.append(asset)
             if let t = try await asset.loadTracks(withMediaType: .audio).first, let track = movie.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-                try track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(time(total), try await asset.load(.duration))), of: t, at: .zero)
+                try track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(time(total), length)), of: t, at: .zero)
             }
         }
         try Task.checkCancellation()
         guard let join = AVAssetExportSession(asset: movie, presetName: AVAssetExportPresetPassthrough) else { throw ExportError.failed("the pieces could not be joined") }
         join.shouldOptimizeForNetworkUse = true
         try await join.export(to: url, as: s.fileExtension == "mp4" ? .mp4 : .mov)
+        withExtendedLifetime(open) {}
         progress(1)
     }
 

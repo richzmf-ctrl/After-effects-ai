@@ -60,6 +60,13 @@ import ZMFCore
         }
     }
 
+    /// System errors get their codes, because "The operation could not be completed" says nothing.
+    static func describe(_ e: Error) -> String {
+        if e is LocalizedError { return e.localizedDescription }
+        let n = e as NSError, inner = n.userInfo[NSUnderlyingErrorKey] as? NSError
+        return "\(n.localizedDescription) (\(n.domain) \(n.code)\(inner.map { ", \($0.domain) \($0.code)" } ?? ""))"
+    }
+
     /// Called when the app is in front again. Exports left over from an earlier launch wait for a tap,
     /// in case one of them is why the app closed.
     func continueInterrupted() { for j in jobs where j.state == .interrupted && j.started != nil { j.state = .waiting }; pump() }
@@ -106,7 +113,7 @@ import ZMFCore
             } catch where expired || UIApplication.shared.applicationState == .background {
                 // iOS also takes the encoder away in the background, which arrives here as another error.
                 j.state = .interrupted; remember(j)
-            } catch is CancellationError { j.state = .cancelled; forget(j) } catch { j.state = .failed(error.localizedDescription); forget(j) }
+            } catch is CancellationError { j.state = .cancelled; forget(j) } catch { j.state = .failed(Self.describe(error)); forget(j) }
             if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) }
             running = nil; runningID = nil; expired = false
             if !jobs.contains(where: { $0.state == .waiting }) { UIApplication.shared.isIdleTimerDisabled = false }

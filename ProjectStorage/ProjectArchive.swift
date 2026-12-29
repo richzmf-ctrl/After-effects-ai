@@ -60,6 +60,7 @@ public enum ProjectArchive {
             c["layers"] = try (c["layers"] as? [[String: Any]] ?? []).map(upgrade)
             return c
         }
+        if json["audioAnalysis"] == nil { json["audioAnalysis"] = [String: Any]() }
     }
 
     public static func encode(_ project: Project) throws -> Data {

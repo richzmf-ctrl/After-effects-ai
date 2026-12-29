@@ -187,7 +187,7 @@ import Testing
             try TransitionBuilder.apply(k, to: &c, outgoing: a, incoming: b, frames: 10)
             #expect(!c.layer(b)!.animatedPaths.isEmpty, "\(k)")
             #expect(c.layer(b)!.effects.allSatisfy { EffectCatalog[$0.type] != nil })
-            if k != .crossfade { #expect(!c.layer(a)!.animatedPaths.isEmpty) }
+            if !k.overlaps { #expect(!c.layer(a)!.animatedPaths.isEmpty) }
         }
         var c = testProject(clips: 2).main
         c.layers[1].sourceStart = 2

@@ -16,6 +16,8 @@ public struct Project: Codable, Equatable, Sendable, Identifiable {
     /// Asset holding the reference edit, when this project came from one.
     public var referenceAssetID: UUID?
     public var blueprint: ReferenceBlueprint?
+    /// Beats and events of analysed music, by asset id.
+    public var audioAnalysis: [String: AudioBlueprint] = [:]
 
     public init(name: String, composition: Composition, date: Date = Date()) {
         self.name = name

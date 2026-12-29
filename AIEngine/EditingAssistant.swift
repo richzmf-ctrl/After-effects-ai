@@ -30,6 +30,41 @@ public enum EditOperation: Equatable, Sendable {
     case cinematicEnding
     case musicVolume(Double)
     case duckMusic(Bool)
+    case glowColor(ClipTarget, [String])
+    case matchBrightness
+    /// Cuts on every beat, joined by the same transition.
+    case transitionsOnBeats(TransitionKind)
+    /// Re-times the clips to the reference's cuts and copies its transitions.
+    case referenceTransitions
+    /// Rebuilds the timeline from the project's footage in a built-in style.
+    case autoEdit(String)
+    /// Needs a measurement (Vision, speech or audio) that the app runs first.
+    case task(AssistantTask, ClipTarget)
+
+    /// Throws away work that can't be told apart from what the user made by hand, so the app asks first.
+    public var isDestructive: Bool {
+        switch self {
+        case .deleteClip, .autoEdit, .referenceTransitions, .transitionsOnBeats, .task(.removeSilence, _): true
+        case .removeEffect(let t, _): t == .all
+        default: false
+        }
+    }
+    /// What the confirmation says will happen.
+    public var warning: String {
+        switch self {
+        case .deleteClip(let n): "Clip \(n) will be removed and the gap closed."
+        case .autoEdit(let s): "The clips on the timeline will be replaced by a new “\(s)” edit made from this project's footage."
+        case .referenceTransitions: "Clip lengths and transitions will be changed to follow the reference."
+        case .transitionsOnBeats: "Clips will be cut at the beats."
+        case .task(.removeSilence, _): "Quiet parts will be cut out."
+        case .removeEffect(_, let t): "\(EffectCatalog[t]?.title ?? t) will be removed from every clip."
+        default: ""
+        }
+    }
+}
+
+public enum AssistantTask: String, Codable, Sendable, CaseIterable {
+    case trackFace, trackSubject, captions, removeSilence, removeBackground, stabilise, detectBeats, enhanceVoice
 }
 
 public enum AssistantError: Error, Equatable, LocalizedError {
@@ -65,6 +100,45 @@ public enum EditingAssistant {
         ("directional blur", "directionalBlur"), ("lens distortion", "lensDistortion"), ("pixelate", "pixelate"), ("flash", "exposureFlash"), ("blur", "gaussianBlur"),
     ]
 
+    static let colorNames: [(String, [Double])] = [
+        ("pink", [1.6, 0.55, 1.1]), ("red", [1.8, 0.35, 0.35]), ("orange", [1.6, 0.8, 0.3]), ("gold", [1.5, 1.05, 0.45]), ("golden", [1.5, 1.05, 0.45]), ("yellow", [1.4, 1.25, 0.35]), ("green", [0.4, 1.5, 0.5]), ("teal", [0.35, 1.25, 1.25]),
+        ("cyan", [0.35, 1.3, 1.5]), ("blue", [0.4, 0.7, 1.8]), ("purple", [1.0, 0.5, 1.7]), ("violet", [1.0, 0.5, 1.7]), ("magenta", [1.6, 0.4, 1.5]), ("white", [1, 1, 1]),
+    ]
+
+    static func transitionKind(in s: String) -> TransitionKind? {
+        // Longer names first, so “reverse zoom” is not read as “zoom”.
+        let named = TransitionKind.allCases.filter { $0 != .cut }.map { ($0.title.lowercased(), $0) }.sorted { $0.0.count > $1.0.count }
+        if let k = named.first(where: { s.contains($0.0) })?.1 { return k }
+        let words: [(String, TransitionKind)] = [("dissolve", .crossfade), ("fade", .crossfade), ("zoom", .zoom), ("whip", .whip), ("slide", .slide), ("blur", .blurThrough), ("warp", .warpZoom), ("wipe", .linearWipe), ("burn", .filmBurn), ("leak", .lightLeak), ("black", .dipToBlack), ("smooth", .zoom)]
+        return words.first { s.contains($0.0) }?.1
+    }
+
+    /// The built-in style whose name or genre words appear in the request.
+    static func styleName(in s: String) -> String? {
+        let genres: [(String, String)] = [
+            ("superhero", "Superhero (Marvel-inspired)"), ("marvel", "Superhero (Marvel-inspired)"), ("villain", "Villain"), ("origin", "Hero Origin"), ("hero", "Superhero (Marvel-inspired)"), ("minecraft", "Minecraft SMP"), ("smp", "Minecraft SMP"),
+            ("dark fantasy", "Dark Fantasy"), ("fantasy", "Dark Fantasy"), ("romantic", "Romantic Character"), ("love island", "Reality Romance (Love Island-inspired)"), ("sad", "Sad Character"), ("emotional", "Sad Character"), ("celebrity", "Celebrity Fan"),
+            ("christmas", "Christmas"), ("summer", "Summer Aesthetic"), ("tiktok", "TikTok Velocity"), ("instagram", "Instagram Cinematic Reel"), ("reel", "Instagram Cinematic Reel"), ("youtube", "YouTube Trailer"), ("horror", "Horror"), ("scary", "Horror"),
+            ("dream", "Dreamy"), ("friend", "Friendship"), ("nostalgi", "Nostalgia"), ("retro", "Nostalgia"), ("fandom", "Fandom"), ("transition challenge", "Transition Challenge"), ("molly", "Molly-inspired"), ("jay", "Jay-inspired"), ("teddy", "Teddy-inspired"),
+            ("null slide", "Null Slide"), ("slide", "Slide"), ("reverse", "Reverse"), ("cinematic", "Cinematic Character"), ("character", "Cinematic Character"), ("trailer", "YouTube Trailer"), ("velocity", "TikTok Velocity"), ("smooth", "Smooth"), ("soft", "Soft"), ("zoom", "Zoom"),
+        ]
+        return genres.first { s.contains($0.0) }?.1
+    }
+
+    /// Requests that make sense for this project right now.
+    public static func suggestions(_ p: Project) -> [String] {
+        let c = clips(p.main), beats = p.main.markers.contains { $0.kind == .beat }, music = p.main.layers.contains { if case .audio = $0.content { !$0.isVoiceover } else { false } }
+        var out: [String] = []
+        if c.isEmpty { return p.assets.contains { $0.kind != .audio } ? ["Make a cinematic character edit", "Make a TikTok velocity edit"] : [] }
+        if music, !beats { out.append("Detect the beats") }
+        if beats { out += ["Add a shake on every beat", "Add a smooth velocity transition to every beat"] }
+        if p.blueprint != nil { out += ["Match the reference colour", "Recreate the transition timing from my reference"] }
+        if p.main.layers.contains(where: \.isVoiceover) { out += ["Remove the silence", "Add captions", "Lower the music while I speak"] }
+        if c.contains(where: { if case .video = $0.content { true } else { false } }) { out += ["Make the velocity smoother", "Track the face", "Stabilise this clip"] }
+        out += ["Make the glow pink and red", "Match the brightness of all clips", "Make this edit look like a superhero trailer"]
+        return Array(out.prefix(8))
+    }
+
     public static func clips(_ comp: Composition) -> [Layer] {
         comp.layers.filter {
             switch $0.content { case .video, .image, .placeholder, .composition: true; default: false }
@@ -89,6 +163,24 @@ public enum EditingAssistant {
         }
         let clip = try number(after: "clip").map(resolve)
         let target: ClipTarget = clip.map { .clip($0) } ?? (has("this clip", "this layer", "selected") ? context.selection.map { .layer($0) } ?? .all : .all)
+        let task: AssistantTask? =
+            has("caption", "subtitle") && !s.contains("\"") && !s.contains("“") ? .captions : has("silence", "silent", "pauses") ? .removeSilence : has("stabili", "steady", "steadier") ? .stabilise :
+            has("remove the background", "remove background", "cut out the background", "transparent background") ? .removeBackground :
+            has("track", "follow", "reframe", "keep") && has("face") ? .trackFace : has("track the", "track my", "reframe", "smart crop", "follow the subject", "keep the subject") ? .trackSubject :
+            has("detect") && has("beat") || has("find the beat") ? .detectBeats : has("clean up the voice", "clean the voice", "enhance the voice", "background noise", "noise reduction") ? .enhanceVoice : nil
+        if let task { return [.task(task, target)] }
+        if has("green screen", "greenscreen", "blue screen", "chroma key") { return [.addEffect(target, type: "chromaKey", values: has("blue") ? ["r": 0.1, "g": 0.25, "b": 0.9] : [:])] }
+        if has("brightness") && has("match", "even", "same") { return [.matchBrightness] }
+        if has("transition") && has("reference", "original") { guard project.blueprint != nil else { throw AssistantError.needs("This project has no analysed reference to take the timing from.") }; return [.referenceTransitions] }
+        if has("glow", "bloom") {
+            let named = colorNames.map(\.0).filter { n in s.split { !$0.isLetter }.contains { $0 == n } }.sorted { s.range(of: $0)!.lowerBound < s.range(of: $1)!.lowerBound }
+            if !named.isEmpty { return [.glowColor(target, Array(named.prefix(2)))] }
+        }
+        if has("transition") && has("every beat", "each beat", "all beats", "on the beat", "to the beat") {
+            let kind = transitionKind(in: s) ?? .zoom
+            return [.transitionsOnBeats(kind)] + (has("velocity") ? [.velocity(.all, .montage), .smoothVelocity(.all)] : [])
+        }
+        if has("edit", "trailer", "reel", "look like", "in the style"), has("make", "create", "turn", "build", "style"), let style = styleName(in: s) { return [.autoEdit(style)] }
         let effect = effectNames.first { s.contains($0.0) }?.1
         let removing = has("remove", "delete", "get rid", "turn off", "disable", "without", "no more")
 
@@ -131,8 +223,7 @@ public enum EditingAssistant {
             if has("zoom") { return [.pulse(type: "zoom", at: has("drop") ? .drops : .beats)] }
         }
         if has("transition", "crossfade", "whip") {
-            let kinds: [(String, TransitionKind)] = [("crossfade", .crossfade), ("dissolve", .crossfade), ("fade", .crossfade), ("flash", .flash), ("zoom", .zoom), ("whip", .whip), ("spin", .spin), ("glitch", .glitch), ("black", .dipToBlack)]
-            if let k = kinds.first(where: { s.contains($0.0) })?.1 { return [.transition(after: clip, k)] }
+            if let k = transitionKind(in: s) { return [.transition(after: clip, k)] }
         }
         if let effect {
             if removing { return [.removeEffect(target, type: effect)] }
@@ -334,6 +425,93 @@ public enum EditingAssistant {
             for j in comp.layers.indices { if case .audio = comp.layers[j].content, !comp.layers[j].isVoiceover { comp.layers[j].volume = comp.layers[j].volume.mapValues { min(200, $0 * f) }; n += 1 } }
             guard n > 0 else { throw AssistantError.nothingToChange("There is no music layer.") }
             return f > 1 ? "Raised the music." : "Lowered the music."
+        case .glowColor(let t, let names):
+            let colors = names.compactMap { n in colorNames.first { $0.0 == n }?.1 }
+            guard !colors.isEmpty, let d = EffectCatalog["deepBloom"] else { throw AssistantError.notUnderstood }
+            let idx = try ids(t, comp)
+            for k in idx {
+                let l = comp.layers[k], old = l.effects.first { $0.type == "glow" || $0.type == "deepBloom" }
+                var e = d.make(["threshold": 0.5, "radius": Double(comp.width) * 0.2])
+                e.parameters["intensity"] = old?.parameters["intensity"]?.mapValues { max($0, 0) } ?? AnimatedValue(1)
+                for (c, key) in ["tintR", "tintG", "tintB"].enumerated() {
+                    if colors.count == 1 { e.parameters[key] = AnimatedValue(colors[0][c]) } else {
+                        // Two colours take turns, one second each.
+                        let step = comp.frameRate, n = max(2, Int((Double(l.durationFrames) / step).rounded(.up)) + 1)
+                        e.parameters[key] = AnimatedValue(keyframes: (0..<n).map { Keyframe(Double($0) * step, colors[$0 % colors.count][c], .easyEase) })
+                    }
+                }
+                comp.layers[k].effects.removeAll { $0.type == "glow" || $0.type == "deepBloom" }
+                comp.layers[k].effects.append(e)
+            }
+            return "Made the glow \(names.joined(separator: " and ")) on \(plural(idx.count, "clip"))."
+        case .matchBrightness:
+            let measured = try ids(.all, comp).compactMap { k -> (Int, Double)? in
+                guard let a = p.asset(comp.layers[k].content.assetID), let d = a.descriptors.min(by: { abs($0.start - comp.layers[k].sourceStart) < abs($1.start - comp.layers[k].sourceStart) }) else { return nil }
+                return (k, d.luma)
+            }
+            guard measured.count > 1 else { throw AssistantError.needs("Matching brightness needs at least two analysed clips.") }
+            let target = median(measured.map(\.1))
+            var n = 0
+            for (k, luma) in measured {
+                let stops = min(max(log2(max(target, 0.04) / max(luma, 0.04)), -1.5), 1.5)
+                guard abs(stops) > 0.1 else { continue }
+                if let e = comp.layers[k].effects.firstIndex(where: { $0.type == "colorGrade" }) { comp.layers[k].effects[e].parameters["exposure"] = AnimatedValue(stops) }
+                else { comp.layers[k].effects.insert(EffectCatalog["colorGrade"]!.make(["exposure": stops]), at: 0) }
+                n += 1
+            }
+            guard n > 0 else { throw AssistantError.nothingToChange("The clips already have the same brightness.") }
+            return "Matched the brightness of \(plural(n, "clip"))."
+        case .transitionsOnBeats(let kind):
+            let beats = comp.markers.filter { $0.kind == .beat }.map(\.frame)
+            guard !beats.isEmpty else { throw AssistantError.needs("No beats have been detected yet. Say “detect the beats” first.") }
+            let gap = max(6, comp.frame(0.45))
+            for l in clips(comp) where !l.isLocked {
+                var id = l.id, last = l.startFrame
+                for b in beats where b - last >= gap && l.endFrame - b >= gap { id = try comp.split(id, at: b); last = b }
+            }
+            let c = clips(comp)
+            var n = 0
+            for k in 1..<max(1, c.count) where abs(c[k].startFrame - c[k - 1].endFrame) <= 1 && beats.contains(where: { abs($0 - c[k].startFrame) <= 2 }) && !c[k].isLocked && !c[k - 1].isLocked {
+                try TransitionBuilder.apply(kind, to: &comp, outgoing: c[k - 1].id, incoming: c[k].id, frames: Int(comp.frameRate * 0.3)); n += 1
+            }
+            guard n > 0 else { throw AssistantError.nothingToChange("No beat falls inside an unlocked clip.") }
+            return "Cut to the beat with \(plural(n, kind.title.lowercased() + " transition"))."
+        case .referenceTransitions:
+            guard let bp = p.blueprint, !bp.shots.isEmpty else { throw AssistantError.needs("This project has no analysed reference to take the timing from.") }
+            let list = clips(comp).filter { !$0.isLocked }
+            guard !list.isEmpty else { throw AssistantError.nothingToChange("There are no unlocked clips to change.") }
+            let k = comp.frameRate / bp.frameRate
+            var at = list[0].startFrame, short = 0
+            for (i, l) in list.enumerated() {
+                guard let j = comp.index(of: l.id) else { continue }
+                let want = max(2, Int((Double(bp.shots[i % bp.shots.count].length) * k).rounded()))
+                var length = want
+                if case .video(let id) = l.content, let a = p.asset(id), l.timeRemap == nil, l.speed > 0 { length = max(2, min(want, Int((a.duration - l.sourceStart) / l.speed * comp.frameRate))) }
+                if length < want { short += 1 }
+                comp.layers[j].startFrame = at; comp.layers[j].durationFrames = length; at += length
+            }
+            var n = 0
+            for i in 1..<max(1, list.count) {
+                let t = bp.transitions.first { $0.frame == bp.shots[i % bp.shots.count].startFrame && $0.kind != .cut }
+                guard let t else { continue }
+                try TransitionBuilder.apply(t.kind, to: &comp, outgoing: list[i - 1].id, incoming: list[i].id, frames: max(2, Int(Double(t.length) * k)), angle: t.angle); n += 1
+            }
+            comp.durationFrames = max(1, comp.layers.filter { l in list.contains { $0.id == l.id } }.map(\.endFrame).max() ?? comp.durationFrames)
+            return "Timed \(plural(list.count, "clip")) like the reference and added \(plural(n, "transition"))." + (short > 0 ? " \(plural(short, "clip")) stayed shorter because the footage ran out." : "")
+        case .autoEdit(let name):
+            guard let style = EditStyle.builtIn.first(where: { $0.name == name }) else { throw AssistantError.notUnderstood }
+            let footage = p.assets.filter { ($0.kind == .video || $0.kind == .image) && $0.id != p.referenceAssetID }
+            let song = comp.layers.first { if case .audio = $0.content { !$0.isVoiceover } else { false } }
+            var o = AutoEditOptions()
+            o.width = comp.width; o.height = comp.height; o.frameRate = comp.frameRate
+            let made = try AutoEditor.make(style, assets: footage, music: p.asset(song?.content.assetID), audio: p.audioAnalysis[song?.content.assetID?.uuidString ?? ""], options: o)
+            var next = made.composition
+            next.id = comp.id; next.name = comp.name
+            comp = next
+            return "Made a “\(name)” edit. " + made.notes.joined(separator: " ")
+        case .task(let t, _):
+            // Reached only when the app has not run the measurement.
+            throw AssistantError.needs("“\(t.rawValue)” needs the clip to be analysed on this device first.")
         case .duckMusic(let on):
             guard comp.layers.contains(where: \.isVoiceover) else { throw AssistantError.needs("Record or import a voiceover first.") }
             for j in comp.layers.indices { if case .audio = comp.layers[j].content, !comp.layers[j].isVoiceover { comp.layers[j].ducksUnderVoice = on } }

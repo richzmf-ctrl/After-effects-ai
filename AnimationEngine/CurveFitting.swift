@@ -94,6 +94,18 @@ public enum VelocityPreset: String, CaseIterable, Sendable, Codable {
 }
 
 public enum Velocity {
+    /// Like `remap`, but the profile may go below zero: footage then runs backwards.
+    /// `scale` stretches the whole movement; the result stays inside `bounds`.
+    public static func signedRemap(frames: Int, frameRate: Double, sourceStart: Double, scale: Double = 1, bounds: ClosedRange<Double>, speed: (Double) -> Double) -> AnimatedValue {
+        guard frames > 1 else { return AnimatedValue(min(max(sourceStart, bounds.lowerBound), bounds.upperBound)) }
+        var acc = [0.0]
+        for i in 0..<(frames - 1) { acc.append(acc[i] + speed((Double(i) + 0.5) / Double(frames - 1)) * scale / frameRate) }
+        // Slide, then squeeze, so the whole path fits the clip.
+        let lo = acc.min()!, hi = acc.max()!, room = bounds.upperBound - bounds.lowerBound, k = hi - lo > room ? room / (hi - lo) : 1
+        let start = min(max(sourceStart, bounds.lowerBound - lo * k), bounds.upperBound - hi * k)
+        return CurveFitting.fit(acc.map { start + $0 * k }, tolerance: 0.25 / frameRate, maxKeys: 24)
+    }
+
     /// Integrates a speed profile into a time-remap track covering exactly
     /// `sourceDuration` seconds (or the profile's own total at 1x when nil).
     public static func remap(frames: Int, frameRate: Double, sourceStart: Double, sourceDuration: Double?,

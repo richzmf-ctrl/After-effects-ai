@@ -31,6 +31,8 @@ public struct ReconstructionOptions: Sendable, Equatable {
     public var includeText = true
     public var includeLetterbox = true
     public var interpolation = FrameInterpolationMode.blend
+    /// How far transitions move, blur and glow.
+    public var transitionStrength = 1.0
     public init() {}
 }
 
@@ -64,7 +66,7 @@ public enum Reconstructor {
             guard !lockedShots.contains(i), !lockedShots.contains(i + 1),
                   let out = comp.layers.first(where: { $0.referenceShot == i })?.id,
                   let inc = comp.layers.first(where: { $0.referenceShot == i + 1 })?.id else { continue }
-            try? TransitionBuilder.apply(t.kind, to: &comp, outgoing: out, incoming: inc, frames: max(2, t.length), angle: t.angle, confidence: t.confidence)
+            try? TransitionBuilder.apply(t.kind, to: &comp, outgoing: out, incoming: inc, frames: max(2, t.length), angle: t.angle, strength: options.transitionStrength, confidence: t.confidence)
         }
         if options.includeText { for t in bp.texts where t.confidence >= options.minimumConfidence { comp.layers.append(text(t, comp)) } }
         if options.includeLetterbox, bp.letterbox > 0.01 {

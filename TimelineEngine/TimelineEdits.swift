@@ -131,13 +131,15 @@ extension Composition {
     }
 
     /// Reshapes time inside the layer without moving its edges.
-    public mutating func applyVelocity(_ id: UUID, _ preset: VelocityPreset) throws {
+    public mutating func applyVelocity(_ id: UUID, _ preset: VelocityPreset) throws { try applyVelocity(id, speed: preset.speed) }
+
+    public mutating func applyVelocity(_ id: UUID, speed: (Double) -> Double) throws {
         let i = try editable(id)
         let l = layers[i], last = Double(l.durationFrames - 1)
         let a = l.sourceTime(atCompFrame: Double(l.startFrame), frameRate: frameRate)
         let b = l.sourceTime(atCompFrame: Double(l.startFrame) + last, frameRate: frameRate)
         let forward = Velocity.remap(frames: l.durationFrames, frameRate: frameRate, sourceStart: 0,
-                                     sourceDuration: abs(b - a), speed: preset.speed)
+                                     sourceDuration: abs(b - a), speed: speed)
         layers[i].timeRemap = forward.mapValues { b >= a ? a + $0 : a - $0 }
     }
 

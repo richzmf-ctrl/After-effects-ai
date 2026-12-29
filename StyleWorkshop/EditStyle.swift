@@ -4,17 +4,50 @@ import Foundation
 public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
     public static let fileExtension = "zmfstyle"
     public static let readableExtensions: Set = [fileExtension, "zmstyle"]
-    public static let currentVersion = 1
+    public static let currentVersion = 2
 
     public struct EffectHabit: Codable, Equatable, Sendable {
         public var type: String
         public var parameters: [String: Double]
         /// Share of clips that use it.
         public var frequency: Double
+        public init(type: String, parameters: [String: Double], frequency: Double = 1) { self.type = type; self.parameters = parameters; self.frequency = frequency }
+    }
+    /// Something that happens on beats, for the whole picture.
+    public struct BeatHit: Codable, Equatable, Sendable {
+        public enum Move: String, Codable, Sendable, CaseIterable { case zoom, slideX, slideY, rotate, skew, shake, flash, glow, rgb, glitch, ripple, zoomBlur }
+        public var move: Move
+        /// 1 is a normal hit.
+        public var amount: Double
+        /// 1 = every beat, 2 = every other, 4 = once a bar.
+        public var every = 1
+        /// Seconds until it has settled.
+        public var decay = 0.35
+        /// Flip direction from hit to hit.
+        public var alternate = false
+        public init(_ move: Move, _ amount: Double = 1, every: Int = 1, decay: Double = 0.35, alternate: Bool = false) {
+            self.move = move; self.amount = amount; self.every = every; self.decay = decay; self.alternate = alternate
+        }
+    }
+    public struct Overlay: Codable, Equatable, Sendable {
+        /// Name in `ParticleSpec.presets`.
+        public var particles: String
+        public var opacity: Double
+        public init(_ particles: String, _ opacity: Double) { self.particles = particles; self.opacity = opacity }
+    }
+    public struct Framing: Codable, Equatable, Sendable {
+        /// Keep the subject or face in view when cropping.
+        public var centersSubject = true
+        /// Zoom towards the subject instead of the middle.
+        public var zoomsToSubject = false
+        public init(centersSubject: Bool = true, zoomsToSubject: Bool = false) { self.centersSubject = centersSubject; self.zoomsToSubject = zoomsToSubject }
     }
     /// One clip's movement with time normalised to 0…1.
     public struct MotionTemplate: Codable, Equatable, Sendable {
         public var x, y, scale, rotation: AnimatedValue
+        public init(x: AnimatedValue = AnimatedValue(0), y: AnimatedValue = AnimatedValue(0), scale: AnimatedValue = AnimatedValue(1), rotation: AnimatedValue = AnimatedValue(0)) {
+            self.x = x; self.y = y; self.scale = scale; self.rotation = rotation
+        }
     }
 
     public var version = EditStyle.currentVersion
@@ -35,6 +68,33 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
     public var frameRate = 30.0
     public var width = 1080
     public var height = 1920
+
+    // Version 2: used by the automatic editor.
+    /// Average playback speed; below 1 is slow motion.
+    public var averageSpeed = 1.0
+    /// Share of clips that play backwards, and whether forward and reverse simply alternate.
+    public var reverseShare = 0.0
+    public var alternatesDirection = false
+    /// Clips turn around once inside the clip (push and pull through time).
+    public var boomerang = false
+    public var beatHits: [BeatHit] = []
+    /// Repeat the speed curve between every two beats instead of once per clip.
+    public var rampsEachBeat = false
+    /// Degrees of slant that eases in and out during a clip.
+    public var skew = 0.0
+    /// 0 leaves motion blur off.
+    public var shutterAngle = 0.0
+    public var interpolation = FrameInterpolationMode.nearest
+    /// Effects on one adjustment layer above all clips.
+    public var look: [EffectHabit] = []
+    /// Effects on an adjustment layer that only touches the edges of the frame.
+    public var edges: [EffectHabit] = []
+    public var overlays: [Overlay] = []
+    public var framing = Framing()
+    public var transitionStrength = 1.0
+    public var letterbox = 0.0
+    public var fadeIn = 0.0, fadeOut = 0.0
+    public var defaultDuration = 15.0
 
     public init(name: String, category: String, clipLengths: [Double], transitions: [String: Double]) {
         self.name = name; self.category = category; self.clipLengths = clipLengths; self.transitions = transitions
@@ -85,6 +145,14 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
         out.effects = Dictionary(grouping: s.flatMap(\.effects), by: \.type).sorted { $0.key < $1.key }.map { t, g in
             EffectHabit(type: t, parameters: g[0].parameters, frequency: g.reduce(0) { $0 + $1.frequency } / n)
         }
+        out.averageSpeed = s.reduce(0) { $0 + $1.averageSpeed } / n
+        out.reverseShare = s.reduce(0) { $0 + $1.reverseShare } / n
+        out.skew = s.reduce(0) { $0 + $1.skew } / n
+        out.shutterAngle = s.reduce(0) { $0 + $1.shutterAngle } / n
+        out.beatHits = weave(s.map(\.beatHits)).reduce(into: []) { acc, h in if !acc.contains(where: { $0.move == h.move }) { acc.append(h) } }
+        out.look = weave(s.map(\.look)).reduce(into: []) { acc, h in if !acc.contains(where: { $0.type == h.type }) { acc.append(h) } }
+        out.edges = weave(s.map(\.edges)).reduce(into: []) { acc, h in if !acc.contains(where: { $0.type == h.type }) { acc.append(h) } }
+        out.overlays = weave(s.map(\.overlays)).reduce(into: []) { acc, h in if !acc.contains(where: { $0.particles == h.particles }) { acc.append(h) } }
         let colors = s.compactMap(\.color)
         out.color = colors.isEmpty ? nil : ColorStats.average(colors.map { ($0, 1) })
         return out
@@ -165,13 +233,18 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
             if let color { s.color = color }
             bp.shots.append(s)
         }
-        let ordered = transitions.sorted { $0.key < $1.key }
+        // Low-discrepancy pick: shares come out as asked, and equal weights
+        // go through every kind once before any repeats.
+        let ordered = transitions.filter { $0.value > 0 }.sorted { $0.key < $1.key }, total = max(ordered.reduce(0) { $0 + $1.value }, 1e-9)
+        var used: [String: Double] = [:]
         for k in bp.shots.indices.dropLast() {
-            var r = rng.unit() * max(ordered.reduce(0) { $0 + $1.value }, 1e-9), kind = TransitionKind.cut
-            for (n, w) in ordered { r -= w; if r <= 0 { kind = TransitionKind(rawValue: n) ?? .cut; break } }
+            let pick = ordered.map { ($0.key, $0.value / total * Double(k + 1) - used[$0.key, default: 0] + rng.unit() * 0.6) }.max { $0.1 < $1.1 }?.0 ?? "cut"
+            used[pick, default: 0] += 1
+            let kind = TransitionKind(rawValue: pick) ?? .cut
             let f = bp.shots[k].endFrame, half = max(1, Int(transitionLength * frameRate / 2))
+            let angles: [Double] = kind.family == .motion && kind != .whip && kind != .flip || kind == .linearWipe || kind == .blinds ? [0, 180, 90, -90] : [0, 180]
             bp.transitions.append(.init(frame: f, kind: kind, startFrame: kind == .cut ? f : f - half, endFrame: kind == .cut ? f : f + half,
-                                        angle: kind == .whip ? (rng.unit() < 0.5 ? 0 : 180) : 0, confidence: 1))
+                                        angle: kind.isDirectional ? angles[Int(rng.unit() * Double(angles.count))] : 0, confidence: 1))
         }
         return bp
     }
@@ -184,8 +257,16 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
         struct Header: Decodable { var version: Int }
         let v = try JSONDecoder().decode(Header.self, from: d).version
         guard v <= currentVersion else { throw ProjectArchiveError.newerSchema(found: v, supported: currentVersion) }
-        let s = try JSONDecoder().decode(EditStyle.self, from: d)
-        guard s.width > 0, s.height > 0, s.width <= 16384, s.height <= 16384, s.frameRate > 0, s.frameRate <= 240, s.speedProfiles.allSatisfy({ !$0.isEmpty }) else {
+        var data = d
+        if v < currentVersion, let old = try JSONSerialization.jsonObject(with: d) as? [String: Any],
+           let blank = try JSONSerialization.jsonObject(with: JSONEncoder().encode(EditStyle(name: "", category: "", clipLengths: [], transitions: [:]))) as? [String: Any] {
+            var j = old.merging(blank) { mine, _ in mine }
+            j["version"] = currentVersion
+            data = try JSONSerialization.data(withJSONObject: j)
+        }
+        let s = try JSONDecoder().decode(EditStyle.self, from: data)
+        guard s.width > 0, s.height > 0, s.width <= 16384, s.height <= 16384, s.frameRate > 0, s.frameRate <= 240, s.speedProfiles.allSatisfy({ !$0.isEmpty }),
+              s.beatHits.allSatisfy({ $0.every > 0 && $0.decay > 0 }), s.averageSpeed > 0 else {
             throw ProjectArchiveError.invalid("bad style values")
         }
         return s

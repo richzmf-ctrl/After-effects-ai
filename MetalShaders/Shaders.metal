@@ -1,31 +1,4 @@
-#include <metal_stdlib>
-using namespace metal;
-
-// All working textures are premultiplied, gamma-encoded Rec.709.
-// Effect kernels are named fx_<EffectCatalog id>; p[] follows the catalog's
-// parameter order, with lengths already converted to texture pixels.
-
-struct FXU { float time; float scale; float2 size; float p[16]; };
-
-constexpr sampler linClamp(filter::linear, address::clamp_to_edge);
-constexpr sampler linMirror(filter::linear, address::mirrored_repeat);
-
-#define FX(name) kernel void fx_##name(texture2d<float, access::sample> src [[texture(0)]], \
-    texture2d<float, access::write> dst [[texture(1)]], constant FXU &u [[buffer(0)]], uint2 gid [[thread_position_in_grid]])
-#define BOUNDS if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return; \
-    float2 uv = (float2(gid) + 0.5) / float2(dst.get_width(), dst.get_height());
-
-static float3 unpremul(float4 c) { return c.a > 1e-4 ? c.rgb / c.a : float3(0); }
-static float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
-static float hash(float2 p) { p = fract(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-static float noise1(float x, float seed) {
-    float i = floor(x), f = fract(x); f = f * f * (3 - 2 * f);
-    return mix(hash(float2(i, seed)), hash(float2(i + 1, seed)), f) * 2 - 1;
-}
-static float3 hsv(float h, float s, float v) {
-    float3 k = abs(fract(h + float3(0, 2.0 / 3, 1.0 / 3)) * 6 - 3) - 1;
-    return v * mix(float3(1), saturate(k), s);
-}
+#include "ShaderCommon.h"
 
 // MARK: Compositing
 
@@ -37,27 +10,62 @@ struct LayerU {
     int matrixCount;
     int maskCount;
     int matteMode;        // -1 none, then MatteMode order
-    int pad;
+    int lightCount;
 };
-struct Mat { float4 abcd; float2 t; float2 pad; };
-struct MaskU { float4 rect; float feather; int shape; int inverted; int pad; };
+// Composition pixels → layer pixels, including perspective.
+struct Mat { float4 x, y, w; };
+struct MaskU { float4 rect; float feather, expansion, opacity; int shape, mode, inverted, first, count; };
+struct LightU { float4 position; float4 color; };   // position.w: 1 = point light; color.a: falloff distance
 
-static float maskValue(float2 uv, float2 size, constant MaskU *m, int n) {
-    float out = 1;
+static float maskShape(float2 uv, float2 size, constant MaskU &m, constant float2 *points) {
+    float2 half_ = max(m.rect.zw * 0.5 + m.expansion, 0), d = uv - m.rect.xy;
+    float f = max(m.feather, 0.001);
+    if (m.shape == 0) {
+        float2 q = (half_ - abs(d)) / f + 0.5;
+        return saturate(q.x) * saturate(q.y);
+    }
+    if (m.shape == 1) {
+        float r = length(d / max(half_, 1e-4));
+        return saturate((1 - r) * min(half_.x, half_.y) / f + 0.5);
+    }
+    // Drawn outline: signed distance to a polygon.
+    float2 asp = size / min(size.x, size.y), p = d / max(m.rect.zw, 1e-3) * asp;
+    float best = 1e9; bool inside = false;
+    for (int i = 0, j = m.count - 1; i < m.count; j = i++) {
+        float2 a = (points[m.first + i] - 0.5) * asp, b = (points[m.first + j] - 0.5) * asp, e = b - a, w = p - a;
+        float2 q = w - e * saturate(dot(w, e) / max(dot(e, e), 1e-9));
+        best = min(best, dot(q, q));
+        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return saturate(((inside ? 1 : -1) * sqrt(best) + m.expansion) / f + 0.5);
+}
+
+static float maskValue(float2 uv, float2 size, constant MaskU *m, int n, constant float2 *points) {
+    if (n == 0) return 1;
+    float out = m[0].mode == 0 ? 0 : 1;
     for (int i = 0; i < n; i++) {
-        float2 half_ = m[i].rect.zw * 0.5, d = uv - m[i].rect.xy;
-        float f = max(m[i].feather, 0.001), v;
-        if (m[i].shape == 0) {
-            float2 q = (half_ - abs(d)) / f + 0.5;
-            v = saturate(q.x) * saturate(q.y);
-        } else {
-            float r = length(d / max(half_, 1e-4));
-            v = saturate((1 - r) * min(half_.x, half_.y) / f + 0.5);
-        }
-        out *= m[i].inverted ? 1 - v : v;
+        float v = maskShape(uv, size, m[i], points);
+        if (m[i].inverted) v = 1 - v;
+        v *= m[i].opacity;
+        if (m[i].mode == 0) out = out + v - out * v;
+        else if (m[i].mode == 1) out *= 1 - v;
+        else out *= v;
     }
     return out;
 }
+
+static float3 clipColor(float3 c) {
+    float l = luma(c), n = min(c.r, min(c.g, c.b)), x = max(c.r, max(c.g, c.b));
+    if (n < 0) c = l + (c - l) * l / max(l - n, 1e-5);
+    if (x > 1) c = l + (c - l) * (1 - l) / max(x - l, 1e-5);
+    return c;
+}
+static float3 setLum(float3 c, float l) { return clipColor(c + (l - luma(c))); }
+static float3 setSat(float3 c, float s) {
+    float mn = min(c.r, min(c.g, c.b)), mx = max(c.r, max(c.g, c.b));
+    return mx > mn ? (c - mn) * s / (mx - mn) : float3(0);
+}
+static float satOf(float3 c) { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
 
 static float3 blendRGB(int mode, float3 b, float3 s) {
     switch (mode) {
@@ -72,6 +80,17 @@ static float3 blendRGB(int mode, float3 b, float3 s) {
         case 9: return max(b, s);
         case 10: return select(min(b / max(1 - s, 1e-3), 1), float3(0), b <= 0);
         case 11: return select(1 - min((1 - b) / max(s, 1e-3), 1), float3(1), b >= 1);
+        case 12: return b + s - 2 * b * s;
+        case 13: return max(b - s, 0);
+        case 14: return min(b / max(s, 1e-3), 1);
+        case 15: return max(b + s - 1, 0);
+        case 16: return saturate(b + 2 * s - 1);
+        case 17: return select(min(b / max(2 * (1 - s), 1e-3), 1), 1 - min((1 - b) / max(2 * s, 1e-3), 1), s < 0.5);
+        case 18: return select(max(b, 2 * s - 1), min(b, 2 * s), s < 0.5);
+        case 19: return setLum(setSat(s, satOf(b)), luma(b));
+        case 20: return setLum(setSat(b, satOf(s)), luma(b));
+        case 21: return setLum(s, luma(b));
+        case 22: return setLum(b, luma(s));
         default: return s;
     }
 }
@@ -81,37 +100,48 @@ kernel void compositeLayer(texture2d<float, access::read> back [[texture(0)]],
                            texture2d<float, access::sample> layer [[texture(2)]],
                            texture2d<float, access::read> matte [[texture(3)]],
                            constant LayerU &u [[buffer(0)]], constant Mat *m [[buffer(1)]], constant MaskU *masks [[buffer(2)]],
+                           constant float2 *points [[buffer(3)]], constant LightU *lights [[buffer(4)]],
                            uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
     float2 p = (float2(gid) + 0.5) / u.renderScale;
-    float4 s = 0;
+    float4 s = 0; float2 middle = 0;
     for (int i = 0; i < u.matrixCount; i++) {
-        float4 k = m[i].abcd;
-        float2 q = float2(k.x * p.x + k.z * p.y, k.y * p.x + k.w * p.y) + m[i].t;
+        float3 h = float3(p, 1);
+        float w = dot(m[i].w.xyz, h);
+        if (w <= 1e-7) continue;
+        float2 q = float2(dot(m[i].x.xyz, h), dot(m[i].y.xyz, h)) / w;
         // Signed distance to the layer edge in output pixels, for smooth edges.
-        float2 perPixel = float2(length(k.xz), length(k.yw)) / u.renderScale;
+        float2 perPixel = float2(length(m[i].x.xy - q.x * m[i].w.xy), length(m[i].y.xy - q.y * m[i].w.xy)) / w / u.renderScale;
         float2 e = min(q, u.contentSize - q) / max(perPixel, 1e-6) + 0.5;
         float cover = saturate(e.x) * saturate(e.y);
         if (cover <= 0) continue;
         float2 uv = q / u.contentSize;
-        s += layer.sample(linClamp, uv) * cover * maskValue(uv, u.contentSize, masks, u.maskCount);
+        middle = q;
+        s += layer.sample(linClamp, uv) * cover * maskValue(uv, u.contentSize, masks, u.maskCount, points);
     }
     s /= max(u.matrixCount, 1);
+    if (u.lightCount > 0) {
+        float3 light = 0;
+        for (int i = 0; i < u.lightCount; i++) {
+            if (lights[i].position.w < 0.5) { light += lights[i].color.rgb; continue; }
+            float3 d = lights[i].position.xyz - float3(middle, 0); float r = max(length(d), 1e-3), f = lights[i].color.a;
+            light += lights[i].color.rgb * abs(d.z) / r * (f > 0 ? 1 / (1 + r * r / (f * f)) : 1);
+        }
+        s.rgb *= light;
+    }
+    float4 t = 1; float cut = 1;
     if (u.matteMode >= 0) {
-        float4 t = matte.read(gid);
-        float v = u.matteMode < 2 ? t.a : luma(t.rgb);
-        s *= (u.matteMode & 1) ? 1 - saturate(v) : saturate(v);
+        t = matte.read(gid);
+        cut = saturate(u.matteMode < 2 ? t.a : luma(t.rgb));
+        if (u.matteMode & 1) cut = 1 - cut;
     }
     float4 b = back.read(gid);
     if (u.blend < 0) {
-        // Premultiplied s already carries mask and matte weights in its alpha.
-        float w = u.opacity * (s.a > 0 || b.a > 0 ? 1 : 0);
-        float cover = maskValue(p / u.contentSize, u.contentSize, masks, u.maskCount);
-        if (u.matteMode >= 0) { float4 t = matte.read(gid); float v = saturate(u.matteMode < 2 ? t.a : luma(t.rgb)); cover *= (u.matteMode & 1) ? 1 - v : v; }
-        dst.write(mix(b, layer.sample(linClamp, p / u.contentSize), w * cover), gid);
+        float cover = maskValue(p / u.contentSize, u.contentSize, masks, u.maskCount, points) * cut;
+        dst.write(mix(b, layer.sample(linClamp, p / u.contentSize), u.opacity * cover), gid);
         return;
     }
-    s *= u.opacity;
+    s *= u.opacity * cut;
     if (s.a <= 0) { dst.write(b, gid); return; }
     float3 cs = unpremul(s), cb = unpremul(b);
     float3 mixed = u.blend == 0 ? cs : mix(cs, blendRGB(u.blend, cb, cs), b.a);
@@ -227,7 +257,7 @@ FX(lightLeak) {
     float t = u.time * 0.4, x = uv.x + 0.12 * sin(uv.y * 3 + t) + 0.05 * sin(uv.y * 9 - t * 2);
     float a = exp(-pow((x - u.p[1]) / 0.18, 2.0)) * u.p[0], b = exp(-pow((x - u.p[1] - 0.12) / 0.08, 2.0)) * u.p[0] * 0.7;
     float3 leak = a * hsv(u.p[2], 0.85, 1) + b * hsv(u.p[2] + 0.08, 0.6, 1);
-    dst.write(float4(c.a - (c.a - c.rgb) * (1 - saturate(leak)), c.a), gid);
+    dst.write(addLight(c, leak), gid);
 }
 
 FX(lensFlare) {
@@ -243,8 +273,7 @@ FX(lensFlare) {
         float s = 0.02 + 0.018 * i;
         f += u.p[4] * hsv(0.13 * i + 0.45, 0.6, 1) * 0.13 * smoothstep(s, s * 0.8, length(q));
     }
-    f *= u.p[0];
-    dst.write(float4(c.a - (c.a - c.rgb) * (1 - saturate(f)), c.a), gid);
+    dst.write(addLight(c, f * u.p[0]), gid);
 }
 
 FX(directionalBlur) {
@@ -481,4 +510,70 @@ kernel void flowWarp(texture2d<float, access::sample> a [[texture(0)]], texture2
     float trust = saturate(max(exp(-ea / tol), exp(-eb / tol)) * 2.5);
     float4 plain = mix(a.sample(linClamp, uv), b.sample(linClamp, uv), u.t);
     dst.write(mix(plain, warped, trust), gid);
+}
+
+// Fallback motion estimation for machines where Vision can't deliver: pyramidal
+// Lucas–Kanade, coarse to fine. xy = motion in pixels of this level, z = how well it is determined.
+struct FlowU { float hasCoarse; float ratio; float2 pad; };
+kernel void lumaLevel(texture2d<float, access::sample> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]], uint2 gid [[thread_position_in_grid]]) {
+    BOUNDS
+    float2 o = 0.25 / float2(dst.get_width(), dst.get_height()); float l = 0;
+    for (int i = 0; i < 4; i++) l += luma(src.sample(linClamp, uv + o * float2(i & 1 ? 1 : -1, i & 2 ? 1 : -1)).rgb);
+    dst.write(float4(float3(l * 0.25), 1), gid);
+}
+kernel void lkFlow(texture2d<float, access::sample> a [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]], texture2d<float, access::sample> b [[texture(2)]],
+                   texture2d<float, access::sample> coarse [[texture(3)]], constant FlowU &u [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    BOUNDS
+    const int r = 3; float2 px = 1 / float2(dst.get_width(), dst.get_height()), f = u.hasCoarse > 0 ? coarse.sample(linClamp, uv).xy * u.ratio : float2(0);
+    float3 g[49]; float3 A = 0;
+    for (int i = 0; i < 49; i++) {
+        float2 o = uv + float2(i % 7 - r, i / 7 - r) * px;
+        g[i] = float3((a.sample(linClamp, o + float2(px.x, 0)).x - a.sample(linClamp, o - float2(px.x, 0)).x) * 0.5, (a.sample(linClamp, o + float2(0, px.y)).x - a.sample(linClamp, o - float2(0, px.y)).x) * 0.5, a.sample(linClamp, o).x);
+        A += float3(g[i].x * g[i].x, g[i].x * g[i].y, g[i].y * g[i].y);
+    }
+    // Damping keeps flat areas at the coarse estimate.
+    A.xz += 2e-4; float det = A.x * A.z - A.y * A.y;
+    for (int k = 0; k < 4; k++) {
+        float2 e = 0;
+        for (int i = 0; i < 49; i++) e += g[i].xy * (b.sample(linClamp, uv + (float2(i % 7 - r, i / 7 - r) + f) * px).x - g[i].z);
+        float2 s = float2(A.z * e.x - A.y * e.y, A.x * e.y - A.y * e.x) / max(det, 1e-9);
+        f -= clamp(s, -1.5f, 1.5f);
+    }
+    float tr = A.x + A.z, small = 0.5 * (tr - sqrt(max(tr * tr - 4 * det, 0.0f)));
+    dst.write(float4(f, saturate(small * 40) + 0.02, 1), gid);
+}
+kernel void flowSmooth(texture2d<float, access::sample> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]], texture2d<float, access::sample> guide [[texture(2)]], uint2 gid [[thread_position_in_grid]]) {
+    BOUNDS
+    float2 px = 1 / float2(dst.get_width(), dst.get_height()); float l = guide.sample(linClamp, uv).x; float3 s = 0; float w = 0;
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        float2 q = uv + float2(x, y) * px; float4 f = src.sample(linClamp, q); float d = guide.sample(linClamp, q).x - l, k = f.z * exp(-d * d * 60);
+        s += f.xyz * k; w += k;
+    }
+    dst.write(float4(s / max(w, 1e-5), 1), gid);
+}
+
+// MARK: Particles
+
+struct ParticleU { float2 view; float2 pad; int sprite; int pad2; };
+struct ParticleI { float x, y, size, rotation, stretch, r, g, b, a; };
+struct ParticleV { float4 pos [[position]]; float2 q; float4 color; float seed; };
+vertex ParticleV particleVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant ParticleI *in [[buffer(0)]], constant ParticleU &u [[buffer(1)]]) {
+    ParticleI p = in[iid]; float2 q = float2(vid & 1 ? 1 : -1, vid & 2 ? 1 : -1);
+    float half_ = max(p.size, 0.6f) * 0.5; float2 o = float2(q.x * (half_ + p.stretch * 0.5) - p.stretch * 0.5, q.y * half_);
+    float2 c = (rot2(o, p.rotation) + float2(p.x, p.y)) / u.view * 2;
+    ParticleV v; v.pos = float4(c.x, -c.y, 0, 1); v.q = q; v.color = float4(p.r, p.g, p.b, p.a); v.seed = float(iid % 97);
+    return v;
+}
+fragment float4 particleFragment(ParticleV in [[stage_in]], constant ParticleU &u [[buffer(1)]]) {
+    float r = length(in.q), a = 0;
+    switch (u.sprite) {
+        case 0: a = exp(-r * r * 5) * smoothstep(1.0, 0.7, r) * 1.3; break;                                  // glow
+        case 1: a = smoothstep(1.0, 0.85, r); break;                                                          // disc
+        case 2: a = exp(-in.q.y * in.q.y * 4) * smoothstep(1.0, 0.6, abs(in.q.x)) * (0.5 + 0.5 * in.q.x * 0.9 + 0.05); break; // streak
+        case 3: { float t = atan2(in.q.y, in.q.x), k = pow(abs(cos(t * 3)), 8.0); a = max(smoothstep(0.35, 0.1, r), smoothstep(1.0, 0.8, r) * k * 0.9); break; } // flake
+        case 4: a = smoothstep(1.0, 0.0, r) * (0.35 + 0.9 * fbm(in.q * 1.8 + in.seed * 7.3, 4)); break;       // smoke
+        default: a = saturate(exp(-abs(in.q.x * in.q.y) * 60) * (1 - r) * 1.4 + exp(-r * r * 30)); break;     // star
+    }
+    a = saturate(a * in.color.a);
+    return float4(in.color.rgb * a, a);
 }

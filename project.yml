@@ -1,7 +1,7 @@
-name: ZMFMotionStudio
+name: ZMFAfterFXStudio
 options:
   bundleIdPrefix: com.zmfstudios
-  deploymentTarget: { iOS: "17.0" }
+  deploymentTarget: { iOS: "18.0" }
   createIntermediateGroups: true
 settings:
   base:
@@ -12,25 +12,35 @@ settings:
     # Set your team here or pass DEVELOPMENT_TEAM=XXXXXXXXXX to the scripts.
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
-packages:
-  ZMFCore: { path: Packages/ZMFCore }
 targets:
-  ZMFMotionStudio:
-    type: application
+  # Platform-independent engine. Package.swift lists the same folders for Linux tests.
+  ZMFCore:
+    type: library.static
     platform: iOS
-    sources: [App/Sources, App/Resources]
-    dependencies: [{ package: ZMFCore }]
+    sources: [Core, CompositionEngine, TimelineEngine, AnimationEngine, Effects, Transitions, AudioEngine, AIEngine, EditDNA, StyleWorkshop, ProjectStorage]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.zmfstudios.motionstudioai
-        PRODUCT_NAME: ZMFMotionStudio
+        PRODUCT_NAME: ZMFCore
+        DEFINES_MODULE: "YES"
+        # Numeric inner loops are unusably slow without optimisation.
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
+        SKIP_INSTALL: "YES"
+  ZMFAfterFXStudio:
+    type: application
+    platform: iOS
+    sources: [App, GraphEditor, MetalShaders, RenderEngine, Resources]
+    dependencies: [{ target: ZMFCore }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zmfstudios.afterfx
+        PRODUCT_NAME: ZMFAfterFXStudio
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         MTL_FAST_MATH: "YES"
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Motion Studio
+        CFBundleDisplayName: ZMF AfterFX
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
@@ -43,34 +53,45 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         CADisableMinimumFrameDurationOnPhone: true
         NSMicrophoneUsageDescription: Records voiceovers for your edits. Recordings stay on this device.
+        NSSpeechRecognitionUsageDescription: Turns speech in your clips into caption layers. Recognition runs on this device only.
         NSPhotoLibraryAddUsageDescription: Saves finished videos to your photo library.
         UTExportedTypeDeclarations:
-          - UTTypeIdentifier: com.zmfstudios.motionstudioai.project
-            UTTypeDescription: Motion Studio Project
+          - UTTypeIdentifier: com.zmfstudios.afterfx.project
+            UTTypeDescription: ZMF AfterFX Project
             UTTypeConformsTo: [com.apple.package]
-            UTTypeTagSpecification: { public.filename-extension: [zmotion] }
-          - UTTypeIdentifier: com.zmfstudios.motionstudioai.style
-            UTTypeDescription: Motion Studio Style
+            UTTypeTagSpecification: { public.filename-extension: [zmfproject, zmotion] }
+          - UTTypeIdentifier: com.zmfstudios.afterfx.style
+            UTTypeDescription: ZMF AfterFX Style
             UTTypeConformsTo: [public.json]
-            UTTypeTagSpecification: { public.filename-extension: [zmstyle] }
+            UTTypeTagSpecification: { public.filename-extension: [zmfstyle, zmstyle] }
+          - UTTypeIdentifier: com.zmfstudios.afterfx.effects
+            UTTypeDescription: ZMF AfterFX Effect Preset
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification: { public.filename-extension: [zmfpreset] }
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.adobe.cube-lut
+            UTTypeDescription: 3D colour lookup table
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification: { public.filename-extension: [cube] }
         CFBundleDocumentTypes:
-          - { CFBundleTypeName: Motion Studio Project, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [com.zmfstudios.motionstudioai.project] }
-          - { CFBundleTypeName: Motion Studio Style, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [com.zmfstudios.motionstudioai.style] }
-  ZMFMotionStudioTests:
+          - { CFBundleTypeName: ZMF AfterFX Project, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [com.zmfstudios.afterfx.project] }
+          - { CFBundleTypeName: ZMF AfterFX Style, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [com.zmfstudios.afterfx.style] }
+          - { CFBundleTypeName: ZMF AfterFX Effect Preset, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [com.zmfstudios.afterfx.effects] }
+  ZMFAfterFXStudioTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [App/Tests]
-    dependencies: [{ target: ZMFMotionStudio }, { package: ZMFCore }]
+    sources: [Tests/AppTests]
+    dependencies: [{ target: ZMFAfterFXStudio }, { target: ZMFCore, link: false }]
     settings: { base: { GENERATE_INFOPLIST_FILE: "YES" } }
-  ZMFMotionStudioUITests:
+  ZMFAfterFXStudioUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [App/UITests]
-    dependencies: [{ target: ZMFMotionStudio }]
+    sources: [Tests/UITests]
+    dependencies: [{ target: ZMFAfterFXStudio }]
     settings: { base: { GENERATE_INFOPLIST_FILE: "YES" } }
 schemes:
-  ZMFMotionStudio:
-    build: { targets: { ZMFMotionStudio: all, ZMFMotionStudioTests: [test], ZMFMotionStudioUITests: [test] } }
+  ZMFAfterFXStudio:
+    build: { targets: { ZMFAfterFXStudio: all, ZMFAfterFXStudioTests: [test], ZMFAfterFXStudioUITests: [test] } }
     run: { config: Debug }
-    test: { config: Debug, targets: [ZMFMotionStudioTests, ZMFMotionStudioUITests] }
+    test: { config: Debug, targets: [ZMFAfterFXStudioTests, ZMFAfterFXStudioUITests] }
     archive: { config: Release }

@@ -1,0 +1,63 @@
+name: Claude Code
+# Development on request with the official anthropics/claude-code-action.
+# Comment "@claude ..." on an issue or pull request, open an issue that mentions @claude,
+# or run it by hand from the Actions tab. Only the repository owner can start it.
+# Setup and the secrets it needs: Documentation/CLAUDE_WORKFLOW.md
+on:
+  issue_comment: { types: [created] }
+  pull_request_review_comment: { types: [created] }
+  issues: { types: [opened] }
+  workflow_dispatch:
+    inputs:
+      prompt: { description: "What should Claude do?", required: true, type: string }
+      max_turns: { description: "Most steps Claude may take (1 to 80)", required: false, default: "40", type: string }
+
+# One run per conversation. Runs never start other runs: the action ignores bots, and nothing here is scheduled.
+concurrency:
+  group: claude-${{ github.event.issue.number || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  claude:
+    if: >-
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude'))) ||
+        ((github.event_name == 'issue_comment' || github.event_name == 'pull_request_review_comment') && contains(github.event.comment.body, '@claude'))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write        # push to claude/* branches
+      pull-requests: write   # open and answer pull requests
+      issues: write          # answer issues
+      id-token: write        # the action exchanges this for a short-lived GitHub App token
+      actions: read          # read CI results
+    steps:
+      - name: Check configuration
+        id: check
+        env:
+          KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          TURNS: ${{ inputs.max_turns || '40' }}
+        run: |
+          if [ -z "$KEY" ] && [ -z "$OAUTH" ]; then
+            echo "::error::Add ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN under Settings > Secrets and variables > Actions. See Documentation/CLAUDE_WORKFLOW.md"; exit 1
+          fi
+          [[ "$TURNS" =~ ^[0-9]+$ ]] && [ "$TURNS" -ge 1 ] && [ "$TURNS" -le 80 ] || { echo "::error::max_turns must be a number from 1 to 80"; exit 1; }
+          echo "turns=$TURNS" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 1 }
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: ${{ inputs.prompt }}
+          # Bounded steps and spending. Swift engine tests need a toolchain this runner lacks, so CI runs them.
+          claude_args: >-
+            --max-turns ${{ steps.check.outputs.turns }}
+            --max-budget-usd ${{ vars.CLAUDE_MAX_BUDGET_USD || '5' }}
+          additional_permissions: |
+            actions: read

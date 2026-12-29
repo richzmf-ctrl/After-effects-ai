@@ -23,21 +23,21 @@ A flattened video does not contain its original project. The app estimates setti
 You need a Mac with Xcode 26 (the project also targets iOS 17).
 
 ```sh
-./scripts/bootstrap.sh       # generates ZMFMotionStudio.xcodeproj with XcodeGen
-open ZMFMotionStudio.xcodeproj
+./Scripts/bootstrap.sh       # generates ZMFAfterFXStudio.xcodeproj with XcodeGen
+open ZMFAfterFXStudio.xcodeproj
 ```
 
 | Script | Does |
 | --- | --- |
-| `scripts/build.sh` | Builds the app and tests for the simulator |
-| `scripts/test.sh core` | Engine tests. Also runs on Linux: `swift test --package-path Packages/ZMFCore` |
-| `scripts/test.sh unit` / `ui` | Rendering, media, export and session tests / UI tests |
-| `scripts/archive.sh` | Signed archive |
-| `scripts/export-ipa.sh` | Signed IPA from the archive |
-| `scripts/sign-ipa.sh` | Signs a device build with a certificate and profile. Used by the **Signed IPA** workflow |
-| `scripts/build-unsigned-ipa.sh` | Device build with no signature, for signing elsewhere |
+| `Scripts/build.sh` | Builds the app and tests for the simulator |
+| `Scripts/test.sh core` | Engine tests. Also runs on Linux: `swift test --package-path Packages/ZMFCore` |
+| `Scripts/test.sh unit` / `ui` | Rendering, media, export and session tests / UI tests |
+| `Scripts/archive.sh` | Signed archive |
+| `Scripts/export-ipa.sh` | Signed IPA from the archive |
+| `Scripts/sign-ipa.sh` | Signs a device build with a certificate and profile. Used by the **Signed IPA** workflow |
+| `Scripts/build-unsigned-ipa.sh` | Device build with no signature, for signing elsewhere |
 
-Signing steps are in [docs/SIGNING.md](docs/SIGNING.md).
+Signing steps are in [Documentation/SIGNING.md](Documentation/SIGNING.md).
 
 ## Layout
 

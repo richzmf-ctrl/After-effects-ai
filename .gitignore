@@ -8,3 +8,4 @@ xcuserdata/
 .swiftpm/
 *.ipa
 *.xcarchive
+App/Info.plist

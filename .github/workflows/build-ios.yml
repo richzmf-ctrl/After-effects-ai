@@ -1,0 +1,98 @@
+name: Build iOS app
+# Tests the engine and the app, then packages an unsigned device IPA.
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+    paths-ignore: ["Documentation/**", "*.md", .github/workflows/claude.yml]
+  pull_request:
+    paths-ignore: ["Documentation/**", "*.md"]
+  workflow_dispatch:
+# A newer push replaces a running build of the same branch; releases always finish.
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+permissions: { contents: read }
+env:
+  XCODE: "26.3"
+  XCODEGEN: "2.44.1"
+
+jobs:
+  engine:
+    name: Engine tests (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.2-noble
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: swift test
+
+  ipa:
+    name: Unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - name: Select Xcode
+        run: ./Scripts/select-xcode.sh "$XCODE"
+      - name: Generate the Xcode project
+        run: ./Scripts/bootstrap.sh
+      - name: Build, package, validate and checksum
+        run: ./Scripts/build-unsigned-ipa.sh
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZMF-AfterFX-Studio-unsigned-ipa
+          path: build/ipa/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Summary
+        run: |
+          { echo "### Unsigned IPA"; echo; echo "Validated device build. Sign it with a sideloading tool before installing: see Documentation/INSTALL.md."; echo; echo '```'; cat build/ipa/*.sha256; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: device-build-log, path: build/*.log, retention-days: 7, if-no-files-found: ignore }
+
+  simulator:
+    name: Simulator tests (${{ matrix.suite }})
+    strategy: { fail-fast: false, matrix: { suite: [unit, ui] } }
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Select Xcode
+        run: ./Scripts/select-xcode.sh "$XCODE"
+      - run: ./Scripts/bootstrap.sh
+      - name: Build
+        run: ./Scripts/build.sh
+      - name: Test
+        run: ./Scripts/test.sh ${{ matrix.suite }}
+      - name: Collect screenshots
+        if: always()
+        run: xcrun xcresulttool export attachments --path build/${{ matrix.suite }}.xcresult --output-path build/screenshots && ./Scripts/log-screenshots.sh || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.suite }}
+          path: |
+            build/screenshots
+            build/*.log
+          retention-days: 14
+          if-no-files-found: ignore
+
+  release:
+    name: Publish release
+    if: github.ref_type == 'tag'
+    needs: [engine, ipa, simulator]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ZMF-AfterFX-Studio-unsigned-ipa, path: ipa }
+      - name: Check the checksum
+        run: cd ipa && sha256sum -c ./*.sha256
+      - name: Create the release
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", TAG: "${{ github.ref_name }}" }
+        run: gh release create "$TAG" ipa/* --verify-tag --title "ZMF AfterFX Studio $TAG" --notes "Unsigned IPA for iOS 18 or later. Sign it with a sideloading tool before installing. Steps are in Documentation/INSTALL.md, and known limits in FEATURE_STATUS.md."

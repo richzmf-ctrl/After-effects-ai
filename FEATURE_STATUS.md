@@ -2,6 +2,8 @@
 
 **Nothing here has been run on a physical iPhone or iPad.** Tests run on Linux and in the iPhone 16 Pro simulator on GitHub.
 
+**Test results for this version so far:** the engine tests and all five interface tests pass, including the auto editor, recreating a reference edit and a finished export. The rendering tests (pixels, every effect, every style, the ten-second sample) have not run yet, because GitHub had no Mac runner for them. Rows marked "Tested" that depend on those are waiting for that result.
+
 | Status | Meaning |
 | --- | --- |
 | Tested | An automated test checks that it works |

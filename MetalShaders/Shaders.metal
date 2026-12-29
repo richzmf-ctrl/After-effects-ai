@@ -73,7 +73,10 @@ static float3 blendRGB(int mode, float3 b, float3 s) {
         case 2: return b + s - b * s;
         case 3: return b * s;
         case 4: return select(1 - 2 * (1 - b) * (1 - s), 2 * b * s, b < 0.5);
-        case 5: return (1 - 2 * s) * b * b + 2 * s * b;
+        case 5: {   // The W3C compositing definition.
+            float3 d = select(sqrt(max(b, 0)), ((16 * b - 12) * b + 4) * b, b <= 0.25);
+            return select(b + (2 * s - 1) * (d - b), b - (1 - 2 * s) * b * (1 - b), s <= 0.5);
+        }
         case 6: return select(1 - 2 * (1 - b) * (1 - s), 2 * b * s, s < 0.5);
         case 7: return abs(b - s);
         case 8: return min(b, s);

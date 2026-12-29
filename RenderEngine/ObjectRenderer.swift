@@ -118,6 +118,10 @@ final class ObjectRenderer {
     func draw(_ k: Kind, into out: MTLTexture, commandBuffer: MTLCommandBuffer, frame: CGSize, inset: Double, rotation: (x: Double, y: Double), lights: [ResolvedLight], holds: inout [AnyObject]) throws -> Bool {
         guard let s = try stage(k) else { return false }
         let full = CGSize(width: frame.width + inset * 2, height: frame.height + inset * 2)
+        // SceneKit applies changes when the run loop turns. This actor's thread has none, so without an
+        // explicit transaction every picture after the first would repeat the first pose and lights.
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
         // The same view as the editor's default camera: the z = 0 plane fills the frame 1:1.
         let fov = 39.6, distance = Double(full.height) / 2 / tan(fov * .pi / 360)
         s.camera.camera!.fieldOfView = fov; s.camera.camera!.projectionDirection = .vertical
@@ -146,6 +150,8 @@ final class ObjectRenderer {
                 } else { add(.ambient, l.color, 1000 * l.intensity) }
             }
         }
+        SCNTransaction.commit()
+        SCNTransaction.flush()
         let d = MTLRenderPassDescriptor()
         d.colorAttachments[0].texture = out; d.colorAttachments[0].loadAction = .clear; d.colorAttachments[0].storeAction = .store
         d.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)

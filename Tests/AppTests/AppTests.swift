@@ -24,6 +24,12 @@ class RenderTestCase: XCTestCase {
         let x = a.bytes(), y = b.bytes()
         return zip(x, y).reduce(0.0) { $0 + abs(Double($1.0) - Double($1.1)) } / Double(x.count)
     }
+    /// Keeps a picture with the results, so that a person can look at it too.
+    func keep(_ image: CGImage?, _ name: String) {
+        guard let image, let png = UIImage(cgImage: image).pngData() else { return XCTFail("no picture for \(name)") }
+        let a = XCTAttachment(data: png, uniformTypeIdentifier: "public.png"); a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+    func keep(_ f: RenderedFrame, _ name: String) { keep(f.cgImage(), name) }
     func renderer() throws -> CompositionRenderer { try CompositionRenderer(package: folder) }
 
     /// Moving shapes over a grainy gradient: something for every kind of effect to work on.
@@ -93,7 +99,21 @@ final class AppTests: RenderTestCase {
         // Effects that come and go get several moments to show themselves.
         let moments = [7.0, 13, 22, 3]
         for f in moments { plain[f] = try await r.render(base, base.main, frame: f, settings: RenderSettings()) }
-        for d in EffectCatalog.all {
+        // These two work outside transparent edges, and the busy scene has none.
+        let edges: Set = ["dropShadow", "outline"]
+        var q = ShapeSpec(.star); q.width = 80; q.height = 80; q.fill = RGBA(0.9, 0.5, 0.2)
+        let star = Layer(name: "Star", content: .shape(q), durationFrames: 30)
+        let cut = comp([Layer(name: "BG", content: .solid(RGBA(0.5, 0.5, 0.5)), durationFrames: 30), star], w: 192, h: 192)
+        let cutPlain = try await r.render(cut, cut.main, frame: 7, settings: RenderSettings())
+        for d in EffectCatalog.all where edges.contains(d.id) {
+            var p = cut
+            p.main.layers[1].effects = [EffectPreviewer.typicalValues(d)]
+            let f = try await r.render(p, p.main, frame: 7, settings: RenderSettings())
+            XCTAssertGreaterThan(mean(cutPlain, f), 0.5, "\(d.id) did nothing"); keep(f, d.id)
+            let a = pixel(cutPlain, 96, 96), b = pixel(f, 96, 96)
+            XCTAssertLessThan(abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b), 6, "\(d.id) changed the inside")
+        }
+        for d in EffectCatalog.all where !edges.contains(d.id) {
             // First as the browser shows it, then with everything far from neutral.
             let far = d.make(Dictionary(uniqueKeysWithValues: d.parameters.map { ($0.id, $0.range.lowerBound + ($0.range.upperBound - $0.range.lowerBound) * 0.7) }))
             var best = 0.0

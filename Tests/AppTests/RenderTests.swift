@@ -91,11 +91,15 @@ final class RenderTests: RenderTestCase {
         let r = try renderer()
         for s in ParticleSpec.presets {
             // The presets are made for a 1080 × 1920 frame.
-            let l = Layer(name: s.preset, content: .particles(s), durationFrames: 60), p = comp([l], w: 1080, h: 1920, frames: 60), set = RenderSettings(scale: 0.15)
+            let l = Layer(name: s.preset, content: .particles(s), durationFrames: 60), p = comp([l], w: 1080, h: 1920, frames: 60), set = RenderSettings(scale: 0.5)
             let a = try await r.render(p, p.main, frame: 40, settings: set), b = try await r.render(p, p.main, frame: 40, settings: set)
             XCTAssertEqual(mean(a, b), 0, "\(s.preset)")
-            let black = try await r.render(comp([], w: 1080, h: 1920), comp([], w: 1080, h: 1920).main, frame: 0, settings: set)
-            XCTAssertGreaterThan(mean(a, black), 0.05, "\(s.preset) shows nothing")
+            // Sparks are tiny, so an average over the frame says little: count the pixels one can see.
+            let d = a.bytes()
+            var lit = 0
+            for i in stride(from: 0, to: d.count, by: 4) where max(d[i], d[i + 1], d[i + 2]) > 40 { lit += 1 }
+            XCTAssertGreaterThan(lit, 200, "\(s.preset) shows nothing")
+            if ["Fire", "Embers", "Magic"].contains(s.preset) { keep(a, "particles-\(s.preset)") }
         }
     }
 
@@ -113,6 +117,7 @@ final class RenderTests: RenderTestCase {
         p.main.layers[0].transform.rotationY = AnimatedValue(50)
         let side = try await r.render(p, p.main, frame: 0, settings: RenderSettings())
         XCTAssertGreaterThan(mean(front, side), 3)
+        keep(front, "text-front"); keep(side, "text-side")
 
         // A cube from an OBJ file.
         let url = folder.appendingPathComponent("cube.obj")
@@ -125,10 +130,17 @@ final class RenderTests: RenderTestCase {
         var m = Layer(name: "Cube", content: .model(assetID: a.id), durationFrames: 30); m.is3D = true
         p = comp([m], w: 200, h: 200); p.assets = [a]
         func covered(_ f: RenderedFrame) -> Int { stride(from: 0, to: 200, by: 2).reduce(0) { n, x in n + (pixel(f, x, 100).g > 12 ? 1 : 0) } }
+        // The cube is 0.66 of the frame: 132 pixels. Seen from 278 pixels away its front face measures 173 across,
+        // and turned by 45° its side edges are 187 apart. Every second pixel is counted.
         let flat = covered(try await r.render(p, p.main, frame: 0, settings: RenderSettings()))
         p.main.layers[0].transform.rotationY = AnimatedValue(45)
-        let turned = covered(try await r.render(p, p.main, frame: 0, settings: RenderSettings()))
-        XCTAssertGreaterThan(flat, 40); XCTAssertGreaterThan(turned, flat + 8, "a cube is wider seen from its edge")
+        let edge = try await r.render(p, p.main, frame: 0, settings: RenderSettings()), turned = covered(edge)
+        keep(edge, "cube-turned")
+        XCTAssertEqual(Double(flat), 86.6, accuracy: 2); XCTAssertEqual(Double(turned), 93.3, accuracy: 2)
+        // And back, so a stale pose can't pass.
+        p.main.layers[0].transform.rotationY = AnimatedValue(0)
+        let back = covered(try await r.render(p, p.main, frame: 0, settings: RenderSettings()))
+        XCTAssertEqual(back, flat)
     }
 
     func testTextAnimatesByLetter() async throws {
@@ -374,6 +386,9 @@ final class RenderTests: RenderTestCase {
         }
         let heard = try await AudioDecoder.pcm(for: out, id: UUID()), pcm = try XCTUnwrap(heard), (x, rate) = AudioDecoder.analysisSamples(pcm)
         XCTAssertEqual(AudioAnalyzer.analyze(x, sampleRate: rate).bpm, 120, accuracy: 3)
+        let frames = AVAssetImageGenerator(asset: made)
+        frames.requestedTimeToleranceBefore = .zero; frames.requestedTimeToleranceAfter = .zero
+        for t in [1.0, 2.5, 4, 7.5, 9] { keep(try await frames.image(at: CMTime(seconds: t, preferredTimescale: 600)).image, "sample-\(Int(t * 10))") }
         let still = try await renderer().render(p, p.main, frame: 45, settings: RenderSettings(scale: 0.5))
         try still.jpeg()?.write(to: Self.samples.appendingPathComponent("sample-frame.jpg"))
     }

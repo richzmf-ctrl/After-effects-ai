@@ -256,6 +256,24 @@ import Testing
     }
 }
 
+@Suite struct ObjectRotationTests {
+    /// Models and extruded text turn inside their own picture; flat layers tilt their picture.
+    @Test func objectsTurnAndFlatLayersTilt() throws {
+        func resolved(_ extrusion: Double, _ frame: Double) throws -> ResolvedLayer {
+            var t = TextSpec("H"); t.extrusion = extrusion
+            var l = Layer(name: "T", content: .text(t), durationFrames: 30); l.is3D = true
+            l.transform.rotationY = AnimatedValue(keyframes: [Keyframe(0, 0, .linear), Keyframe(20, 80, .linear)]); l.transform.rotationX = AnimatedValue(15)
+            var c = Composition(name: "C", width: 400, height: 400, frameRate: 30, durationFrames: 30); c.layers = [l]
+            return try #require(FrameEvaluator(project: Project(name: "P", composition: c)).evaluate(c, frame: frame).layers.first)
+        }
+        let a = try resolved(20, 0), b = try resolved(20, 10)
+        #expect(a.objectRotation == (15, 0) && b.objectRotation.x == 15 && abs(b.objectRotation.y - 40) < 1e-6)
+        #expect(a.matrices == b.matrices)
+        let c = try resolved(0, 0), d = try resolved(0, 10)
+        #expect(d.objectRotation == (0, 0) && c.matrices != d.matrices)
+    }
+}
+
 @Suite struct MigrationTests {
     /// Written by the version 1 app, not by today's encoder.
     @Test func versionOneProjectOpens() throws {

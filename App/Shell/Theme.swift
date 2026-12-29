@@ -96,6 +96,10 @@ struct ValueRow: View {
     let onEnd: () -> Void
     var isKeyed = false
     var onSelect: (() -> Void)?
+    /// Extra actions on a long press of the title.
+    var menu: AnyView?
+    /// Shown when an expression drives the value.
+    var isDriven = false
     @State private var typing = ""
     @State private var editing = false
 
@@ -107,7 +111,8 @@ struct ValueRow: View {
                         Image(systemName: isKeyed ? "diamond.fill" : "diamond").font(.system(size: 13)).foregroundStyle(animated ? Theme.key : .secondary).frame(width: 30, height: 30).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel(isKeyed ? "Remove \(title) keyframe" : "Add \(title) keyframe")
                 }
-                Button { onSelect?() } label: { Text(title).font(.subheadline).lineLimit(1) }.buttonStyle(.plain).disabled(onSelect == nil)
+                Button { onSelect?() } label: { HStack(spacing: 4) { Text(title).font(.subheadline).lineLimit(1); if isDriven { Image(systemName: "function").font(.caption).foregroundStyle(.pink) } }.contentShape(Rectangle()) }
+                    .buttonStyle(.plain).disabled(onSelect == nil).contextMenu { menu }
                 Spacer(minLength: 4)
                 Button { typing = value.formatted(.number.precision(.fractionLength(0...3)).grouping(.never)); editing = true } label: {
                     Text(value.formatted(.number.precision(.fractionLength(0...2))) + unit).font(.subheadline.monospacedDigit()).foregroundStyle(Theme.accent)

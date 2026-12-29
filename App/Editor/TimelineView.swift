@@ -13,7 +13,7 @@ struct TimelineView: View {
     private let row = 40.0, header = 112.0
 
     /// Front-most layer on top, the way editors expect.
-    private var layers: [Layer] { session.comp.layers.reversed().filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) } }
+    private var layers: [Layer] { session.comp.layers.reversed().filter { (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) && !(session.hidesShyLayers && $0.isShy) } }
 
     var body: some View {
         let c = session.comp, width = Double(c.durationFrames) * pointsPerFrame + 60
@@ -58,41 +58,26 @@ struct TimelineView: View {
             HStack(spacing: 0) {
                 IconButton("Undo", "arrow.uturn.backward") { session.undo() }.disabled(!session.canUndo).accessibilityIdentifier("undo")
                 IconButton("Redo", "arrow.uturn.forward") { session.redo() }.disabled(!session.canRedo)
-                IconButton("Split at playhead", "scissors") {
-                    session.editComp("Split") { c in
-                        var new: Set<UUID> = []
-                        let hit = session.selection.isEmpty ? Set(c.layers.filter { $0.contains(Double(session.playhead)) && $0.startFrame < session.playhead && !$0.isLocked }.map(\.id)) : session.selection
-                        guard !hit.isEmpty else { throw TimelineError.outsideLayer }
-                        for id in hit { new.insert(try c.split(id, at: session.playhead)) }
-                        session.selection = new
-                    }
-                }.accessibilityIdentifier("split")
-                IconButton("Duplicate", "plus.square.on.square") { each("Duplicate") { try $0.duplicate($1) } }.disabled(session.selection.isEmpty)
-                IconButton("Delete", "trash") { each("Delete") { try $0.delete($1) }; session.selection = [] }.disabled(session.selection.isEmpty).accessibilityIdentifier("delete")
-                IconButton("Ripple delete", "delete.left") { each("Ripple delete") { try $0.delete($1, ripple: true) }; session.selection = [] }.disabled(session.selection.isEmpty)
-                IconButton("Bring forward", "arrow.up") { each("Reorder") { try $0.reorder($1, by: 1) } }.disabled(session.selection.isEmpty)
-                IconButton("Send backward", "arrow.down") { each("Reorder") { try $0.reorder($1, by: -1) } }.disabled(session.selection.isEmpty)
+                IconButton("Split at playhead", "scissors") { session.split() }.accessibilityIdentifier("split")
+                IconButton("Duplicate", "plus.square.on.square") { session.each("Duplicate") { try $0.duplicate($1) } }.disabled(session.selection.isEmpty)
+                IconButton("Delete", "trash") { session.each("Delete") { try $0.delete($1) }; session.selection = [] }.disabled(session.selection.isEmpty).accessibilityIdentifier("delete")
+                IconButton("Ripple delete", "delete.left") { session.each("Ripple delete") { try $0.delete($1, ripple: true) }; session.selection = [] }.disabled(session.selection.isEmpty)
+                IconButton("Bring forward", "arrow.up") { session.each("Reorder") { try $0.reorder($1, by: 1) } }.disabled(session.selection.isEmpty)
+                IconButton("Send backward", "arrow.down") { session.each("Reorder") { try $0.reorder($1, by: -1) } }.disabled(session.selection.isEmpty)
                 IconButton("Nest into composition", "square.stack.3d.down.right") {
                     let ids = session.selection
                     session.edit("Nest") { p in if let id = p.precompose(ids, name: "Nested") { session.selection = [id] } }
                 }.disabled(session.selection.isEmpty)
                 IconButton("Select several", "checklist", active: multi) { multi.toggle() }
-                IconButton("Add marker", "bookmark") { session.editComp("Marker") { c in
-                    if let i = c.markers.firstIndex(where: { $0.frame == session.playhead && $0.kind == .user }) { c.markers.remove(at: i) } else { c.markers.append(Marker(frame: session.playhead)) }
-                } }
-                IconButton("Loop from here", "arrow.right.to.line") {
-                    if session.loopRange != nil { session.loopRange = nil } else if session.playhead < session.comp.durationFrames - 1 { session.loopRange = session.playhead...(session.comp.durationFrames - 1); session.isLooping = true }
-                }
-                IconButton("Loop until here", "arrow.left.to.line") { if session.playhead > (session.loopRange?.lowerBound ?? 0) { session.loopRange = (session.loopRange?.lowerBound ?? 0)...session.playhead; session.isLooping = true } }
+                IconButton("Hide shy layers", session.hidesShyLayers ? "eye.slash.circle.fill" : "eye.slash.circle", active: session.hidesShyLayers) { session.hidesShyLayers.toggle() }
+                IconButton("Add marker", "bookmark") { session.toggleMarker() }
+                IconButton("Loop from here", "arrow.right.to.line") { if session.loopRange != nil { session.loopRange = nil } else { session.loopFromHere() } }
+                IconButton("Loop until here", "arrow.left.to.line") { session.loopToHere() }
                 IconButton("Find layer", "magnifyingglass", active: searching) { searching.toggle(); if !searching { search = "" } }
                 IconButton("Zoom out", "minus.magnifyingglass") { pointsPerFrame = max(0.3, pointsPerFrame / 1.5) }
                 IconButton("Zoom in", "plus.magnifyingglass") { pointsPerFrame = min(40, pointsPerFrame * 1.5) }
             }
         }.frame(height: 42).background(Theme.panel).overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
-    }
-
-    private func each(_ label: String, _ f: @escaping (inout Composition, UUID) throws -> Void) {
-        session.editComp(label) { c in for id in session.selection { try f(&c, id) } }
     }
 }
 
@@ -144,15 +129,31 @@ private struct LayerHeader: View {
             Button { select(layer.id) } label: {
                 Text(layer.name).font(.caption).lineLimit(2).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).contentShape(Rectangle())
             }
+            if layer.is3D { Image(systemName: "cube").foregroundStyle(.secondary) }
+            if !layer.expressions.isEmpty { Image(systemName: "function").foregroundStyle(.pink) }
             if layer.isLocked { Image(systemName: "lock.fill").foregroundStyle(.secondary) }
             if layer.isSolo { Image(systemName: "headphones").foregroundStyle(Theme.key) }
         }
         .font(.caption).buttonStyle(.plain).frame(height: height).padding(.trailing, 4)
         .background(session.selection.contains(layer.id) ? Theme.accent.opacity(0.22) : .clear)
         .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+        .overlay(alignment: .leading) { if layer.label > 0 { Theme.track(layer).frame(width: 3) } }
+        // Hold, then drag onto another layer to change the order.
+        .draggable(layer.id.uuidString) { Label(layer.name, systemImage: Theme.icon(layer)).font(.caption).padding(8).background(Theme.raised, in: RoundedRectangle(cornerRadius: 8)) }
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first.flatMap(UUID.init), id != layer.id else { return false }
+            session.editComp("Reorder") { c in
+                guard let from = c.index(of: id), let to = c.index(of: layer.id) else { return }
+                try c.reorder(id, by: to - from)
+            }
+            return true
+        }
         .contextMenu {
             Button(layer.isLocked ? "Unlock" : "Lock", systemImage: "lock") { toggle(\.isLocked, "Lock") }
             Button(layer.isSolo ? "Unsolo" : "Solo", systemImage: "headphones") { toggle(\.isSolo, "Solo") }
+            Button(layer.isShy ? "Not shy" : "Shy", systemImage: "eye.slash.circle") { toggle(\.isShy, "Shy") }
+            Button(layer.is3D ? "Make 2D" : "Make 3D", systemImage: "cube") { toggle(\.is3D, "3D layer") }
+            Menu("Label", systemImage: "tag") { ForEach(Theme.labels.indices, id: \.self) { i in Button(Theme.labels[i].name, systemImage: layer.label == i ? "checkmark" : "circle") { session.editComp("Label") { c in if let k = c.index(of: layer.id) { c.layers[k].label = i } } } } }
             if case .audio = layer.content { Button(layer.isMuted ? "Unmute" : "Mute", systemImage: "speaker.slash") { toggle(\.isMuted, "Mute") } }
             if case .video = layer.content { Button(layer.isMuted ? "Unmute" : "Mute", systemImage: "speaker.slash") { toggle(\.isMuted, "Mute") } }
             if layer.referenceShot != nil { Button(layer.isReconstructionLocked ? "Allow regeneration" : "Keep when regenerating", systemImage: "checkmark.seal") { toggle(\.isReconstructionLocked, "Keep clip") } }

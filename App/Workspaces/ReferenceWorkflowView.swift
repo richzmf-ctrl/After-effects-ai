@@ -14,6 +14,8 @@ struct ReferenceWorkflowView: View {
     @State private var link = ""
     @State private var naming = false
     @State private var styleName = ""
+    @State private var aspect = AutoEditorView.Aspect.project
+    @State private var importingDNA = false
 
     private var reference: MediaAsset? { session.project.asset(session.project.referenceAssetID) }
     private var blueprint: ReferenceBlueprint? { session.project.blueprint }
@@ -24,16 +26,17 @@ struct ReferenceWorkflowView: View {
             VStack(spacing: 14) {
                 step(1, "Import reference", done: reference != nil) { importStep }
                 step(2, "Analyze reference", done: blueprint != nil) { analyzeStep }
-                if let b = blueprint { step(3, "Reference blueprint", done: true) { BlueprintSummary(blueprint: b, saveStyle: { styleName = ""; naming = true }) } }
+                if let b = blueprint { step(3, "EditDNA", done: true) { BlueprintSummary(blueprint: b, saveStyle: { styleName = ""; naming = true }) } }
                 step(4, "Import your media", done: !session.footage.isEmpty) { mediaStep }
                 if let b = blueprint, needsReference, !session.footage.isEmpty { step(5, "Match clips", done: !session.assignments.isEmpty) { matchStep(b) } }
                 step(6, "Reconstruct", done: session.comp.layers.contains { $0.referenceShot != nil }) { reconstructStep }
                 if blueprint != nil, !session.comp.layers.isEmpty { step(7, "Compare and refine", done: session.matchReport != nil) { compareStep } }
             }.padding()
         }
-        .background(Theme.background).navigationTitle("Recreate an edit").navigationBarTitleDisplayMode(.inline)
+        .background(Theme.background).navigationTitle("ZMF EditDNA").navigationBarTitleDisplayMode(.inline)
         .toolbar { NavigationLink(value: Workspace.motion) { Text("Timeline") }.accessibilityIdentifier("openTimeline") }
         .sessionChrome(session)
+        .fileImporter(isPresented: $importingDNA, allowedContentTypes: [.zmfdna, .json]) { if case .success(let u) = $0 { session.importDNA(u) } }
         .onAppear { pickSoundtrack() }
         .onChange(of: session.project.assets.count) { _, _ in pickSoundtrack() }
         .alert("Save editing style", isPresented: $naming) {
@@ -78,15 +81,16 @@ struct ReferenceWorkflowView: View {
     @ViewBuilder private var analyzeStep: some View {
         Text("Reads every frame and the soundtrack on this device. Nothing is uploaded.").font(.footnote).foregroundStyle(.secondary)
         Button(blueprint == nil ? "Analyze" : "Analyze again") { session.analyzeReference() }.buttonStyle(.borderedProminent).disabled(reference == nil).accessibilityIdentifier("analyze")
+        Button("Or open an EditDNA file") { importingDNA = true }.font(.footnote)
     }
 
     @ViewBuilder private var mediaStep: some View {
         MediaImportButtons(onError: { session.error = $0 }) { session.importFiles($0, addToTimeline: false) }
         ForEach(session.project.assets.filter { $0.id != session.project.referenceAssetID }) { a in
             HStack {
-                Image(systemName: a.kind == .video ? "film" : a.kind == .image ? "photo" : "music.note").foregroundStyle(Theme.accent)
+                Image(systemName: a.kind.icon).foregroundStyle(Theme.accent)
                 Text(a.name).font(.subheadline).lineLimit(1); Spacer()
-                Text(a.kind == .image ? "Photo" : timecode(a.duration)).font(.caption).foregroundStyle(.secondary)
+                Text(a.kind == .image ? "Photo" : a.kind == .model ? "3D model" : timecode(a.duration)).font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -126,15 +130,18 @@ struct ReferenceWorkflowView: View {
             ForEach(session.music) { Text($0.name).tag(Optional($0.id)) }
         }
         DisclosureGroup("Options") {
+            MenuRow("Shape", selection: $aspect) { ForEach(AutoEditorView.Aspect.allCases, id: \.self) { Text($0 == .project ? "Same as reference" : $0.rawValue).tag($0) } }
             Toggle("Match colour", isOn: $options.matchColor); Toggle("Match speed ramps", isOn: $options.matchSpeed)
             Toggle("Add detected text", isOn: $options.includeText); Toggle("Add letterbox bars", isOn: $options.includeLetterbox)
             MenuRow("Slow motion", selection: $options.interpolation) { ForEach(FrameInterpolationMode.allCases, id: \.self) { Text($0.title).tag($0) } }
             ValueRow(title: "Minimum confidence", unit: "%", value: options.minimumConfidence * 100, range: 0...90, onBegin: {}, onChange: { options.minimumConfidence = min(max($0 / 100, 0), 1) }, onEnd: {})
         }.font(.subheadline)
         Button("Build edit") {
-            session.reconstruct(mode: mode, options: options, audioAsset: audioID, styles: model.styles.filter { chosenStyles.contains($0.id) }, prompt: prompt)
+            var o = options
+            o.width = aspect.size?.0; o.height = aspect.size?.1
+            session.reconstruct(mode: mode, options: o, audioAsset: audioID, styles: model.styles.filter { chosenStyles.contains($0.id) }, prompt: prompt)
         }.buttonStyle(.borderedProminent).disabled((needsReference && blueprint == nil) || (mode == .original && prompt.isEmpty)).accessibilityIdentifier("build")
-        Text("Creates ordinary layers, keyframes and effects. Clips you marked to keep are not changed.").font(.caption2).foregroundStyle(.secondary)
+        Text("Creates ordinary layers, keyframes and effects. Clips you marked to keep, text and voiceovers you added stay as they are.").font(.caption2).foregroundStyle(.secondary)
     }
 
     @ViewBuilder private var compareStep: some View {
@@ -147,12 +154,7 @@ struct ReferenceWorkflowView: View {
 struct BlueprintSummary: View {
     let blueprint: ReferenceBlueprint, saveStyle: () -> Void
     @State private var showShots = false
-    private var file: URL? {
-        let u = FileManager.default.temporaryDirectory.appendingPathComponent("reference-blueprint.json"), e = JSONEncoder()
-        e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let d = try? e.encode(blueprint), (try? d.write(to: u)) != nil else { return nil }
-        return u
-    }
+    private var file: URL? { (try? Exchange.encode(dna: blueprint)).flatMap { ProjectSession.share("Edit.zmfdna", $0) } }
     var body: some View {
         let b = blueprint
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
@@ -177,7 +179,7 @@ struct BlueprintSummary: View {
         DisclosureGroup("What can't be known") { ForEach(b.limitations, id: \.self) { Text("• " + $0).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) } }
         HStack {
             Button("Save as style", action: saveStyle).buttonStyle(.bordered)
-            if let file { ShareLink("Blueprint JSON", item: file).buttonStyle(.bordered) }
+            if let file { ShareLink("Share EditDNA", item: file).buttonStyle(.bordered) }
         }
     }
     private func row(_ a: String, _ b: String) -> some View { GridRow { Text(a).foregroundStyle(.secondary); Text(b) } }

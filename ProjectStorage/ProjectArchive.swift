@@ -119,6 +119,8 @@ public enum ProjectArchive {
         return try decode(data)
     }
 
+    public static func projectFile(in package: URL) -> URL { package.appendingPathComponent(manifestName) }
+
     public static func mediaURL(_ asset: MediaAsset, in package: URL) -> URL {
         package.appendingPathComponent(mediaFolder).appendingPathComponent(asset.fileName)
     }

@@ -73,16 +73,33 @@ enum SampleMedia {
         return c.makeImage()!
     }
 
+    /// Clicks at 120 BPM over a soft tone, louder from the middle on.
+    static func music(_ url: URL, seconds: Double) throws {
+        let rate = AudioMixer.sampleRate, n = Int(seconds * rate), beat = Int(rate / 2)
+        try AudioDecoder.writeWAV((0..<n).map { i in
+            let k = i % beat, loud: Float = i > n / 2 ? 0.8 : 0.45
+            return loud * Float(sin(Double(k) * 2 * .pi * 70 / rate) * exp(-Double(k) / (rate * 0.06))) + 0.05 * Float(sin(Double(i) * 2 * .pi * 220 / rate))
+        }, to: url)
+    }
+
     static let referenceShots = [Shot(seed: 1, frames: 30, zoom: 1.35, tint: (0.45, 0.5, 0.75)), Shot(seed: 2, frames: 30, tint: (0.4, 0.45, 0.7)), Shot(seed: 3, frames: 45, zoom: 1.2, tint: (0.5, 0.5, 0.8))]
 
     /// Opens a project with a reference and two clips when the UI tests ask for it.
     @MainActor static func seedIfRequested(_ model: AppModel) async {
-        guard ProcessInfo.processInfo.arguments.contains("-seedReference") else { return }
+        let auto = ProcessInfo.processInfo.arguments.contains("-seedAuto")
+        guard auto || ProcessInfo.processInfo.arguments.contains("-seedReference") else { return }
         do {
             let t = FileManager.default.temporaryDirectory, ref = t.appendingPathComponent("Reference.mov"), a = t.appendingPathComponent("Clip A.mov"), b = t.appendingPathComponent("Clip B.mov")
             try await movie(ref, shots: referenceShots, clicks: true)
             try await movie(a, shots: [Shot(seed: 11, frames: 90, tint: (0.8, 0.5, 0.35))], clicks: false)
             try await movie(b, shots: [Shot(seed: 12, frames: 90, pan: 0.1, tint: (0.4, 0.75, 0.45))], clicks: false)
+            if auto {
+                let song = t.appendingPathComponent("Song.wav")
+                try music(song, seconds: 12)
+                model.newProject(name: "Seeded", width: 1080, height: 1920, fps: 30, seconds: 3, open: .autoEdit)
+                model.session?.importFiles([a, song, b], addToTimeline: false)
+                return
+            }
             model.newProject(name: "Seeded", width: 1080, height: 1920, fps: 30, seconds: 3, open: .reference)
             guard let s = model.session else { return }
             s.setReference(ref)

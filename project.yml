@@ -68,6 +68,10 @@ targets:
             UTTypeDescription: ZMF AfterFX Effect Preset
             UTTypeConformsTo: [public.json]
             UTTypeTagSpecification: { public.filename-extension: [zmfpreset] }
+          - UTTypeIdentifier: com.zmfstudios.afterfx.editdna
+            UTTypeDescription: ZMF EditDNA
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification: { public.filename-extension: [zmfdna] }
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: com.adobe.cube-lut
             UTTypeDescription: 3D colour lookup table
@@ -77,6 +81,7 @@ targets:
           - { CFBundleTypeName: ZMF AfterFX Project, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [com.zmfstudios.afterfx.project] }
           - { CFBundleTypeName: ZMF AfterFX Style, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [com.zmfstudios.afterfx.style] }
           - { CFBundleTypeName: ZMF AfterFX Effect Preset, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [com.zmfstudios.afterfx.effects] }
+          - { CFBundleTypeName: ZMF EditDNA, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [com.zmfstudios.afterfx.editdna] }
   ZMFAfterFXStudioTests:
     type: bundle.unit-test
     platform: iOS

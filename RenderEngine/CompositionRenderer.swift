@@ -1,17 +1,20 @@
 import CoreGraphics
 import CoreVideo
 import Metal
+import UIKit
 import ZMFCore
 
 enum RenderQuality: Int, Codable, CaseIterable, Sendable {
-    case batterySaver, balanced, maximum
+    // Raw values are stored in the settings.
+    case batterySaver = 0, balanced = 1, highPerformance = 3, maximum = 2
+    static let allCases: [RenderQuality] = [.batterySaver, .balanced, .highPerformance, .maximum]
     var title: String {
-        switch self { case .batterySaver: "Battery Saver"; case .balanced: "Balanced"; case .maximum: "Maximum Quality" }
+        switch self { case .batterySaver: "Battery Saver"; case .balanced: "Balanced"; case .highPerformance: "High Performance"; case .maximum: "Maximum Quality" }
     }
     /// Longest preview side in pixels.
-    var previewSide: Int { switch self { case .batterySaver: 640; case .balanced: 1080; case .maximum: 1920 } }
-    var motionBlurSamples: Int { switch self { case .batterySaver: 5; case .balanced: 9; case .maximum: 16 } }
-    var liveFlow: FlowQuality { switch self { case .batterySaver: .off; case .balanced: .fast; case .maximum: .best } }
+    var previewSide: Int { switch self { case .batterySaver: 640; case .balanced: 1080; case .highPerformance: 1440; case .maximum: 1920 } }
+    var motionBlurSamples: Int { switch self { case .batterySaver: 5; case .balanced: 9; case .highPerformance: 12; case .maximum: 16 } }
+    var liveFlow: FlowQuality { switch self { case .batterySaver: .off; case .balanced, .highPerformance: .fast; case .maximum: .best } }
 }
 
 /// How in-between frames of slowed footage are made.
@@ -521,6 +524,8 @@ extension RenderedFrame {
         out.withUnsafeMutableBytes { texture.getBytes($0.baseAddress!, bytesPerRow: texture.width * 4, from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0) }
         return out
     }
+
+    func jpeg() -> Data? { cgImage().flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.8) } }
 
     func cgImage() -> CGImage? {
         let b = bytes()

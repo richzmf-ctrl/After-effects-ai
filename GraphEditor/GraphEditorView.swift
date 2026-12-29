@@ -9,6 +9,14 @@ struct GraphEditorView: View {
     @State private var copied: SegmentCurve?
     /// Frozen while dragging so the axes don't rescale underfoot.
     @State private var frozen: ClosedRange<Double>?
+    /// Keys picked in "select several" mode.
+    @State private var chosen: Set<UUID> = []
+    @State private var several = false
+    @State private var asking: Ask?
+    @State private var typed = ""
+    @State private var second = ""
+    @Environment(AppModel.self) private var model
+    private enum Ask: String { case value = "Keyframe value", frame = "Keyframe frame", stretch = "Stretch keyframes", velocity = "Keyframe velocity", saveCurve = "Save curve" }
 
     var body: some View {
         if let l = session.selected {
@@ -24,6 +32,13 @@ struct GraphEditorView: View {
                 }.padding(.horizontal, 10).frame(height: 44)
                 GeometryReader { g in graph(l, path, g.size) }.background(Theme.background).clipped()
                 controls(l, path)
+            }
+            .onChange(of: path) { _, _ in chosen = []; selectedKey = nil }
+            .alert(asking?.rawValue ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { a in
+                TextField(a == .velocity ? "Units per second" : a == .saveCurve ? "Name" : a == .stretch ? "Time, %" : "Number", text: $typed).keyboardType(a == .saveCurve ? .default : .numbersAndPunctuation)
+                if a == .velocity || a == .stretch { TextField(a == .velocity ? "Influence, %" : "Value, %", text: $second).keyboardType(.numbersAndPunctuation) }
+                Button("Set") { answer(a, l, path) }
+                Button("Cancel", role: .cancel) {}
             }
         } else { ContentUnavailableView("Select one layer", systemImage: "point.topleft.down.to.point.bottomright.curvepath", description: Text("Its animated properties appear here as editable curves.")) }
     }
@@ -84,14 +99,19 @@ struct GraphEditorView: View {
             if !showSpeed {
                 handles(l, path, v, pt, size, n, span, r)
                 ForEach(v.keyframes) { k in
-                    Rectangle().fill(selectedKey == k.id ? .white : Theme.key).frame(width: 11, height: 11).rotationEffect(.degrees(45)).frame(width: 40, height: 40).contentShape(Rectangle())
+                    Rectangle().fill(selectedKey == k.id || chosen.contains(k.id) ? .white : Theme.key).frame(width: 11, height: 11).rotationEffect(.degrees(45)).frame(width: 40, height: 40).contentShape(Rectangle())
                         .position(pt(k.frame, k.value))
-                        .onTapGesture { selectedKey = k.id }
+                        .onTapGesture { if several { if chosen.remove(k.id) == nil { chosen.insert(k.id) } }; selectedKey = k.id }
                         .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("graph")).onChanged { g in
                             if frozen == nil { frozen = r; session.beginGesture() }
                             selectedKey = k.id
                             let f = ((g.location.x - 16) / (size.width - 32) * Double(n)).rounded(), y = r.lowerBound + (size.height - g.location.y) / size.height * span
-                            change(l, path) { $0.moveKeyframe(k.id, toFrame: min(max(0, f), Double(n)), value: y) }
+                            if several, chosen.count > 1, chosen.contains(k.id), let now = v.keyframes.first(where: { $0.id == k.id }) {
+                                // The whole selection moves together.
+                                let df = f - now.frame, dv = y - now.value, all = v.keyframes.filter { chosen.contains($0.id) }
+                                guard let lo = all.first?.frame, let hi = all.last?.frame, lo + df >= 0, hi + df <= Double(n) else { return }
+                                change(l, path) { a in for q in df > 0 ? all.reversed() : all { a.moveKeyframe(q.id, toFrame: q.frame + df, value: q.value + dv) } }
+                            } else { change(l, path) { $0.moveKeyframe(k.id, toFrame: min(max(0, f), Double(n)), value: y) } }
                         }.onEnded { _ in frozen = nil; session.endGesture("Move keyframe") })
                         .accessibilityLabel("Keyframe at frame \(Int(k.frame)), value \(k.value.formatted())")
                 }
@@ -137,9 +157,29 @@ struct GraphEditorView: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 IconButton("Add keyframe at playhead", "diamond") { change(l, path) { $0.setKeyframe($0.value(at: local), at: local) } }.accessibilityIdentifier("addKey")
-                IconButton("Delete keyframe", "trash") { if let k = selectedKey { change(l, path) { $0.removeKeyframe(k) }; selectedKey = nil } }.disabled(key == nil)
-                IconButton("Copy curve", "doc.on.doc") { copied = key?.curve }.disabled(key == nil)
-                IconButton("Paste curve", "doc.on.clipboard") { if let c = copied { apply(l, path, c) } }.disabled(copied == nil)
+                IconButton("Delete keyframe", "trash") { change(l, path) { $0 = $0.removing(picked) }; selectedKey = nil; chosen = [] }.disabled(picked.isEmpty)
+                IconButton("Select several keyframes", "checklist", active: several) { several.toggle(); if !several { chosen = [] } }
+                Menu {
+                    if let key {
+                        Button("Set value") { typed = key.value.formatted(.number.grouping(.never)); asking = .value }
+                        Button("Set frame") { typed = "\(Int(key.frame))"; asking = .frame }
+                        Button("Set velocity") { typed = "0"; second = "33"; asking = .velocity }
+                    }
+                    Button("Copy keyframes") { session.keyClipboard = v.copied(picked.isEmpty ? nil : picked) }.disabled(!v.isAnimated)
+                    Button("Paste keyframes at playhead") { change(l, path) { $0 = $0.pasting(session.keyClipboard, at: local) } }.disabled(session.keyClipboard.isEmpty)
+                    Button("Duplicate at playhead") { let k = v.copied(picked.isEmpty ? nil : picked); change(l, path) { $0 = $0.pasting(k, at: local) } }.disabled(!v.isAnimated)
+                    Button("Reverse") { change(l, path) { $0 = $0.reversed(picked.count > 1 ? picked : nil) } }.disabled(v.keyframes.count < 2)
+                    Button("Stretch or scale") { typed = "100"; second = "100"; asking = .stretch }.disabled(v.keyframes.count < 2)
+                    Divider()
+                    Button("Copy curve") { copied = key?.curve }.disabled(key == nil)
+                    Button("Paste curve") { if let c = copied { apply(l, path, c) } }.disabled(copied == nil)
+                    Button("Save this curve") { typed = ""; asking = .saveCurve }.disabled(key == nil)
+                    if path.supportsExpressions { Divider(); Button("Expression") { session.editingExpression = ExpressionTarget(layer: l.id, path: path) } }
+                } label: { Image(systemName: "ellipsis.circle").frame(width: 40, height: 40) }.accessibilityLabel("Keyframe tools").accessibilityIdentifier("keyTools")
+                ForEach(model.curves) { p in
+                    Button(p.name) { apply(l, path, p.curve) }.buttonStyle(.bordered).controlSize(.small).tint(key?.curve == p.curve ? Theme.accent : .teal)
+                        .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { model.deleteCurve(p) } }
+                }
                 ForEach(SegmentCurve.presets, id: \.name) { p in
                     Button(p.name) { apply(l, path, p.curve) }.buttonStyle(.bordered).controlSize(.small).tint(key?.curve == p.curve ? Theme.accent : .gray)
                 }
@@ -151,8 +191,39 @@ struct GraphEditorView: View {
         }.frame(height: 48).background(Theme.panel)
     }
 
+    private var picked: Set<UUID> { chosen.isEmpty ? Set([selectedKey].compactMap { $0 }) : chosen }
+
+    private func answer(_ a: Ask, _ l: Layer, _ path: PropertyPath) {
+        func n(_ s: String) -> Double? { Double(s.replacingOccurrences(of: ",", with: ".")).flatMap { $0.isFinite ? $0 : nil } }
+        let v = value(l, path)
+        if a == .saveCurve {
+            if !typed.isEmpty, let k = v.keyframes.first(where: { $0.id == selectedKey }) { model.saveCurve(SavedCurve(name: typed, curve: k.curve)) }
+            return
+        }
+        guard let x = n(typed) else { return }
+        if a == .stretch { change(l, path) { $0 = $0.scaled(picked.count > 1 ? picked : nil, time: max(x, 1) / 100, value: (n(second) ?? 100) / 100) }; return }
+        guard let i = v.keyframes.firstIndex(where: { $0.id == selectedKey }) else { return }
+        let k = v.keyframes[i], fps = session.comp.frameRate
+        switch a {
+        case .value: change(l, path) { $0.moveKeyframe(k.id, toFrame: k.frame, value: x) }
+        case .frame: change(l, path) { $0.moveKeyframe(k.id, toFrame: min(max(0, x), Double(l.durationFrames)), value: k.value) }
+        default:
+            // Speed through a key: the same on both sides, so the movement stays smooth.
+            let pull = min(max((n(second) ?? 33) / 100, 0.01), 1)
+            func curve(_ a: Keyframe, _ b: Keyframe, out: Bool) -> SegmentCurve {
+                let d = b.value - a.value, s = (b.frame - a.frame) / fps, was = a.curve.velocity(delta: d, seconds: s)
+                return out ? .fromVelocity(outSpeed: x, outInfluence: pull, inSpeed: was?.inSpeed ?? 0, inInfluence: was?.inInfluence ?? 0.33, delta: d, seconds: s)
+                    : .fromVelocity(outSpeed: was?.outSpeed ?? 0, outInfluence: was?.outInfluence ?? 0.33, inSpeed: x, inInfluence: pull, delta: d, seconds: s)
+            }
+            change(l, path) { q in
+                if i + 1 < v.keyframes.count { q.setCurve(k.id, curve(k, v.keyframes[i + 1], out: true)) }
+                if i > 0 { q.setCurve(v.keyframes[i - 1].id, curve(v.keyframes[i - 1], k, out: false)) }
+            }
+        }
+    }
+
     /// To the selected segment, or every segment when none is selected.
     private func apply(_ l: Layer, _ path: PropertyPath, _ c: SegmentCurve) {
-        change(l, path) { v in if let k = selectedKey { v.setCurve(k, c) } else { v.setAllCurves(c) } }
+        change(l, path) { v in if picked.isEmpty { v.setAllCurves(c) } else { for k in picked { v.setCurve(k, c) } } }
     }
 }

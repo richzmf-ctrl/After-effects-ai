@@ -262,6 +262,21 @@ func autoSong(_ duration: Double = 60, bpm: Double = 100) -> (MediaAsset, AudioB
         #expect(abs(note.transform.positionX.value(at: 60) + 540 - q.0) < 6)
     }
 
+    @Test func cameraMeterReadsShakeFromFrames() {
+        let tex = Scene(seed: 5)
+        var rng = SplitMix(seed: 9), meter = CameraMotionMeter(), x = 0.0, y = 0.0, moves: [(Double, Double)] = []
+        for i in 0..<14 {
+            if i > 0 { let d = ((rng.unit() - 0.5) * 0.05, (rng.unit() - 0.5) * 0.04); x += d.0; y += d.1; moves.append(d) }
+            meter.add(tex.frame(x: x, y: y))
+        }
+        #expect(meter.steps.count == 13)
+        for (s, m) in zip(meter.steps, moves) {
+            #expect(abs(s.x - m.0) < 0.005 && abs(s.y - m.1) < 0.004, "\(s) \(m)")
+        }
+        // A cut is not a camera movement.
+        meter.add(Scene(seed: 77).frame()); #expect(meter.steps.last == ClipTools.CameraStep())
+    }
+
     @Test func stabiliserRemovesShakeButKeepsThePan() {
         var rng = SplitMix(seed: 4)
         var shaky: [ClipTools.CameraStep] = []

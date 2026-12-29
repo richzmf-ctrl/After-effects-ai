@@ -192,3 +192,22 @@ extension Composition {
         return Double(removed) / frameRate
     }
 }
+
+/// Measures how the picture as a whole moves from frame to frame, for stabilising.
+public struct CameraMotionMeter: Sendable {
+    private var previous: [Plane]?
+    public private(set) var steps: [ClipTools.CameraStep] = []
+    public init() {}
+
+    public mutating func add(_ f: AnalysisFrame) {
+        var luma = [Float](repeating: 0, count: f.width * f.height)
+        for i in luma.indices { luma[i] = (0.2126 * Float(f.rgba[i * 4]) + 0.7152 * Float(f.rgba[i * 4 + 1]) + 0.0722 * Float(f.rgba[i * 4 + 2])) / 255 }
+        let now = MotionEstimator.pyramid(Plane(w: f.width, h: f.height, v: luma))
+        if let previous {
+            let m = MotionEstimator.estimate(from: previous, to: now)
+            // A cut or a completely different picture says nothing about the camera.
+            steps.append(m.ncc < 0.5 ? .init() : .init(x: m.tx / Double(f.width), y: m.ty / Double(f.height), scale: exp(m.logScale), rotation: m.rotation * 180 / .pi))
+        }
+        previous = now
+    }
+}

@@ -26,7 +26,7 @@ import ZMFCore
     private var running: Task<Void, Never>?
     private var runningID: UUID?
 
-    static var folder: URL { URL.documentsDirectory.appendingPathComponent("Exports") }
+    nonisolated static var folder: URL { URL.documentsDirectory.appendingPathComponent("Exports") }
 
     /// Snapshots the project, so editing can continue while it renders.
     @discardableResult func add(_ project: Project, package: URL, settings: ExportSettings) throws -> Job {

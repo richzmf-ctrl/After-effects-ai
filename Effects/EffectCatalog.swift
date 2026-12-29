@@ -24,9 +24,9 @@ public struct EffectDescriptor: Sendable, Equatable, Identifiable {
     public var needs: Input
     public enum Input: String, Sendable, Codable {
         case nothing
-        /// Motion between frames, estimated from the clip. Only video layers have it.
+        /// Motion between frames, estimated from the layer's own picture.
         case motion
-        /// The clip's neighbouring frames. Only video layers have them.
+        /// The pictures one frame earlier and later.
         case neighbours
         /// A .cube file.
         case lut

@@ -15,6 +15,9 @@ import ZMFCore
     var focusedPath: PropertyPath?
     /// Layer that receives the outline being drawn on the preview.
     var drawingMask: UUID?
+    /// Property whose expression is being edited.
+    var editingExpression: ExpressionTarget?
+    var keyClipboard: [Keyframe] = []
     private(set) var playhead = 0
     private(set) var isPlaying = false
     var loopRange: ClosedRange<Int>?
@@ -27,6 +30,15 @@ import ZMFCore
     var activity: AnalysisService.Progress?
     private(set) var waveforms: [UUID: [Float]] = [:]
     var quality: RenderQuality { didSet { invalidate() } }
+    /// Fixed preview size, or nil to let the quality mode and the device's temperature decide.
+    var previewFraction: Double? { didSet { invalidate() } }
+    /// Play low-resolution copies where they exist.
+    var usesProxies = UserDefaults.standard.bool(forKey: "proxies") { didSet { UserDefaults.standard.set(usesProxies, forKey: "proxies"); invalidate() } }
+    var hidesShyLayers = false
+    /// An assistant request waiting for a yes, because it replaces or removes work.
+    var pending: PendingCommand?
+    /// What the last automatic edit decided and why.
+    var autoNotes: [String] = []
 
     private var gestureStart: Project?
     private var saveTask: Task<Void, Never>?
@@ -97,6 +109,16 @@ import ZMFCore
         gestureStart = nil
     }
 
+    /// Labels of the steps that can be undone (oldest first) and redone (nearest first).
+    var pastLabels: [String] { history.past.map(\.label) }
+    var futureLabels: [String] { history.future.reversed().map(\.label) }
+    /// Negative goes back, positive goes forward again.
+    func jump(_ steps: Int) {
+        var p = project
+        for _ in 0..<abs(steps) { guard let n = steps < 0 ? history.undo(current: p) : history.redo(current: p) else { break }; p = n }
+        if p != project { restore(p) }
+    }
+
     func undo() { if let p = history.undo(current: project) { restore(p) } }
     func redo() { if let p = history.redo(current: project) { restore(p) } }
     private func restore(_ p: Project) {
@@ -116,7 +138,17 @@ import ZMFCore
     func saveNow() {
         saveTask?.cancel()
         do { try ProjectArchive.save(project, to: package) } catch { self.error = "The project could not be saved: \(error.localizedDescription)" }
+        ProjectStore.backUp(package)
+        guard thumbnailOf != project.modified, thumbnailTask == nil else { return }
+        thumbnailOf = project.modified
+        thumbnailTask = Task { [renderer, project, package] in
+            let c = project.main, s = RenderSettings(scale: min(1, 360 / Double(max(c.width, c.height))), motionBlurSamples: 1, flow: .off, useProxies: true)
+            if !c.layers.isEmpty, let f = try? await renderer.render(project, c, frame: Double(c.durationFrames / 3), settings: s) { try? f.jpeg()?.write(to: ProjectStore.thumbnail(package), options: .atomic) }
+            thumbnailTask = nil
+        }
     }
+    private var thumbnailOf: Date?
+    private var thumbnailTask: Task<Void, Never>?
 
     // MARK: Property helpers
 
@@ -143,6 +175,7 @@ import ZMFCore
     // MARK: Preview
 
     private var previewScale: Double {
+        if let previewFraction { return previewFraction }
         var side = Double(quality.previewSide)
         if ProcessInfo.processInfo.isLowPowerModeEnabled { side = min(side, 640) }
         switch ProcessInfo.processInfo.thermalState {
@@ -154,7 +187,7 @@ import ZMFCore
     }
 
     private var previewSettings: RenderSettings {
-        RenderSettings(scale: previewScale, motionBlurSamples: isPlaying ? max(4, quality.motionBlurSamples / 2) : quality.motionBlurSamples, flow: isPlaying ? quality.liveFlow : .best)
+        RenderSettings(scale: previewScale, motionBlurSamples: isPlaying ? max(4, quality.motionBlurSamples / 2) : quality.motionBlurSamples, flow: isPlaying ? quality.liveFlow : .best, useProxies: usesProxies)
     }
 
     /// Redraws the paused frame; bursts of edits collapse into the latest one.
@@ -249,12 +282,12 @@ import ZMFCore
     }
     func cancelWork() { work?.cancel() }
 
-    private func report() -> AnalysisService.Report { { p in Task { @MainActor [weak self] in if self?.activity != nil { self?.activity = p } } } }
+    func report() -> AnalysisService.Report { { p in Task { @MainActor [weak self] in if self?.activity != nil { self?.activity = p } } } }
 
     @discardableResult func importFile(_ url: URL, name: String? = nil) async throws -> MediaAsset {
         var a = try await ProjectStore.importMedia(url, name: name, into: package)
         let file = ProjectArchive.mediaURL(a, in: package), copy = a, r = report()
-        if a.kind != .audio {
+        if a.kind != .audio && a.kind != .model {
             // Missing descriptors only weaken matching, so they never block an import.
             a.descriptors = (try? await Task.detached { try await AnalysisService.descriptors(copy, url: file) { f in r(.init(stage: "Studying \(copy.name)", fraction: f)) } }.value) ?? []
             try Task.checkCancellation()
@@ -269,13 +302,14 @@ import ZMFCore
             for (i, u) in urls.enumerated() {
                 activity = .init(stage: "Importing \(i + 1) of \(urls.count)", fraction: 0)
                 let a = try await importFile(u)
-                if addToTimeline { add(a) }
+                if addToTimeline { if a.kind == .model { addLayer(a.name, .model(assetID: a.id), seconds: 5) } else { add(a) } }
             }
         }
     }
 
     /// Video and stills go to the end of the edit, audio starts at the playhead.
     func add(_ a: MediaAsset) {
+        if a.kind == .model { addLayer(a.name, .model(assetID: a.id), seconds: 5); return }
         editComp("Add \(a.name)") { c in
             let end = c.layers.filter { [.video, .image].contains(project.asset($0.content.assetID)?.kind) }.map(\.endFrame).max() ?? 0
             let n = a.kind == .image ? c.frame(3) : max(1, c.frame(a.duration))
@@ -291,9 +325,11 @@ import ZMFCore
 
     func addLayer(_ name: String, _ content: LayerContent, seconds: Double = 3) {
         editComp("Add \(name)") { c in
-            let whole = content == .adjustment || content == .null
+            var whole = content == .adjustment || content == .null
+            switch content { case .camera, .light, .particles: whole = true; default: break }
             let start = whole ? 0 : playhead
-            let l = Layer(name: name, content: content, startFrame: start, durationFrames: whole ? c.durationFrames : max(1, min(c.frame(seconds), c.durationFrames - start)))
+            var l = Layer(name: name, content: content, startFrame: start, durationFrames: whole ? c.durationFrames : max(1, min(c.frame(seconds), c.durationFrames - start)))
+            switch content { case .camera, .light, .model: l.is3D = true; default: break }
             c.layers.append(l); selection = [l.id]
         }
     }
@@ -337,12 +373,13 @@ import ZMFCore
     }
 
     /// Heavy work off the main actor that still honours the caller's cancellation.
-    private static func cancellable<T: Sendable>(_ op: @escaping @Sendable () async throws -> T) async throws -> T {
+    static func cancellable<T: Sendable>(_ op: @escaping @Sendable () async throws -> T) async throws -> T {
         let t = Task.detached(priority: .userInitiated, operation: op)
         return try await withTaskCancellationHandler { try await t.value } onCancel: { t.cancel() }
     }
 
-    var footage: [MediaAsset] { project.assets.filter { $0.kind != .audio && $0.id != project.referenceAssetID } }
+    /// Videos and photos an edit can be made from; generated cut-out mattes don't count.
+    var footage: [MediaAsset] { project.assets.filter { ($0.kind == .video || $0.kind == .image) && $0.id != project.referenceAssetID && !$0.name.hasSuffix(" matte") } }
     var music: [MediaAsset] { project.assets.filter { a in a.kind == .audio && !comp.layers.contains { $0.isVoiceover && $0.content.assetID == a.id } } }
 
     func matchMedia(keepingManual: Bool = true) {
@@ -363,7 +400,7 @@ import ZMFCore
             var plan: ReferenceBlueprint
             var music: AudioBlueprint?
             if let id = audioAsset, let a = project.asset(id) {
-                if id == project.referenceAssetID, let known = project.blueprint?.audio { music = known } else { music = try await analyzeAudio(a) }
+                if id == project.referenceAssetID, let known = project.blueprint?.audio { music = known } else { music = try await beats(of: a) }
             }
             switch mode {
             case .oneToOne, .improved:
@@ -420,21 +457,21 @@ import ZMFCore
         }
     }
 
+    /// The analysis kept with the project, measuring it the first time.
+    func beats(of a: MediaAsset) async throws -> AudioBlueprint? {
+        if let known = project.audioAnalysis[a.id.uuidString] { return known }
+        guard let r = try await analyzeAudio(a) else { return nil }
+        project.audioAnalysis[a.id.uuidString] = r
+        return r
+    }
+
     /// Adds beat and drop markers in composition time for one audio layer.
     func detectBeats(_ l: Layer) {
         guard let a = project.asset(l.content.assetID) else { return }
         run("Listening for beats") { [self] in
-            guard let r = try await analyzeAudio(a) else { throw MediaError.unsupported("This file has no sound.") }
+            guard let r = try await beats(of: a) else { throw MediaError.unsupported("This file has no sound.") }
             guard !r.beats.isEmpty else { throw MediaError.unsupported("No steady beat was found in \(a.name).") }
-            editComp("Detect beats") { c in
-                c.markers.removeAll { $0.kind == .beat || $0.kind == .drop }
-                func frame(_ t: Double) -> Int? {
-                    let f = Double(l.startFrame) + (t - l.sourceStart) / l.speed * c.frameRate
-                    return l.timeRemap == nil && l.contains(f) ? Int(f.rounded()) : nil
-                }
-                c.markers += r.beats.compactMap(frame).map { Marker(frame: $0, kind: .beat) } + r.drops.compactMap { frame($0.time) }.map { Marker(frame: $0, label: "Drop", kind: .drop) }
-                c.markers.sort { $0.frame < $1.frame }
-            }
+            markBeats(r, on: l)
             notice = "\(Int(r.bpm.rounded())) BPM, \(r.beats.count) beats, \(r.drops.count) drop(s)."
         }
     }
@@ -468,16 +505,55 @@ import ZMFCore
     func ask(_ text: String) async {
         let ctx = EditingAssistant.Context(selection: selection.first, playhead: playhead)
         do {
-            let ops: [EditOperation]
+            var ops: [EditOperation]
             do { ops = try EditingAssistant.parse(text, project: project, context: ctx) } catch AssistantError.notUnderstood {
                 // A local model may rephrase; the same strict parser still decides.
                 guard let rephrased = await LocalLanguageModel.rephrase(text) else { throw AssistantError.notUnderstood }
                 ops = try EditingAssistant.parse(rephrased, project: project, context: ctx)
             }
-            var p = project
-            let said = try EditingAssistant.apply(ops, to: &p)
-            edit("Assistant: \(text)") { $0 = p }
-            notice = said
+            let warnings = ops.filter(\.isDestructive).map(\.warning)
+            if warnings.isEmpty { await perform(ops, label: text) } else {
+                pending = PendingCommand(text: text, operations: ops, warning: warnings.joined(separator: "\n"))
+                notice = "Waiting for your confirmation."
+            }
         } catch { notice = error.localizedDescription }
     }
+
+    /// Runs validated operations; anything slow shows progress and can be cancelled.
+    func perform(_ ops: [EditOperation], label: String) async {
+        guard activity == nil, work == nil else { notice = "Please wait for the current task to finish."; return }
+        let t = Task { await execute(ops, label: label) }
+        work = t
+        await t.value
+        work = nil
+    }
+
+    private func execute(_ ops: [EditOperation], label: String) async {
+        do {
+            if ops.contains(where: { if case .autoEdit = $0 { true } else { false } }) {
+                // The planner reads beats from the project, so measure the music first.
+                for a in music { _ = try await beats(of: a) }
+                activity = nil
+            }
+            var said: [String] = []
+            for op in ops { if case .task(let t, let target) = op { said.append(try await measure(t, target)) } }
+            let rest = ops.filter { if case .task = $0 { false } else { true } }
+            if !rest.isEmpty {
+                var p = project
+                said.append(try EditingAssistant.apply(rest, to: &p))
+                edit("Assistant: \(label)") { $0 = p }
+            }
+            notice = said.joined(separator: " ")
+        } catch { activity = nil; notice = error is CancellationError ? "Cancelled." : error.localizedDescription }
+    }
+}
+
+struct ExpressionTarget: Identifiable, Equatable {
+    let layer: UUID, path: PropertyPath
+    var id: String { layer.uuidString + path.key }
+}
+
+struct PendingCommand: Identifiable, Equatable {
+    let id = UUID()
+    let text: String, operations: [EditOperation], warning: String
 }

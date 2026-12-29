@@ -115,7 +115,7 @@ enum AnalysisService {
     /// One descriptor per second of footage, for matching and colour transfer.
     static func descriptors(_ a: MediaAsset, url: URL, report: @escaping @Sendable (Double) -> Void) async throws -> [ShotDescriptor] {
         switch a.kind {
-        case .audio: return []
+        case .audio, .model: return []
         case .image:
             guard let s = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let img = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 640] as CFDictionary),

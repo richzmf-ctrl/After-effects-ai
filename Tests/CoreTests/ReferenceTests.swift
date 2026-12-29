@@ -161,14 +161,16 @@ import Testing
         #expect(c.markers.contains { $0.kind == .cut })
     }
 
-    @Test func framesStayCovered() {
+    @Test(arguments: [nil, (1920, 1080), (1080, 1080)] as [(Int, Int)?]) func framesStayCovered(_ size: (Int, Int)?) {
         let p = testProject()
-        let c = Reconstructor.build(Self.reference, assignments: MediaMatcher.assign(Self.reference, assets: p.assets), assets: p.assets)
+        var o = ReconstructionOptions(); o.width = size?.0; o.height = size?.1
+        let c = Reconstructor.build(Self.reference, assignments: MediaMatcher.assign(Self.reference, assets: p.assets), assets: p.assets, options: o)
+        if let size { #expect(c.width == size.0 && c.height == size.1) }
         var q = p; q.main = c; q.compositions = [c]; q.mainCompositionID = c.id
         for f in 0..<90 {
             for l in FrameEvaluator(project: q).evaluate(c, frame: Double(f)).layers {
                 let inv = l.matrices[0].inverted()!
-                for (x, y) in [(0.0, 0.0), (1080, 0), (0, 1920), (1080, 1920)] {
+                for (x, y) in [(0.0, 0.0), (Double(c.width), 0), (0, Double(c.height)), (Double(c.width), Double(c.height))] {
                     let u = inv.apply(x, y)
                     #expect(u.x > -2 && u.y > -2 && u.x < l.contentWidth + 2 && u.y < l.contentHeight + 2, "frame \(f)")
                 }

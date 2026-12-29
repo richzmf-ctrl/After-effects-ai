@@ -33,6 +33,29 @@ final class WorkflowUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["exportFinished"].firstMatch.waitForExistence(timeout: 240)); shot("render-queue")
     }
 
+    func test3DWorkspaceAndPanels() {
+        app.launch()
+        tap("newProject"); tap("create")
+        tap("tab-scene"); tap("add-Camera"); tap("add-Light"); shot("3d")
+        app.descendants(matching: .any)["add-3D text"].firstMatch.tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10)); field.typeText("ZMF"); app.alerts.buttons["Add"].tap(); sleep(3); shot("3d-text")
+        tap("tab-add"); tap("add-Sparks"); sleep(2); shot("particles")
+        tap("tab-properties"); sleep(1); shot("particle-properties")
+        tap("tab-effects"); tap("effectPresets"); sleep(6); shot("preset-browser"); app.buttons["Close"].firstMatch.tap()
+        tap("tab-tools"); sleep(1); shot("tools")
+        tap("tab-audio"); shot("audio")
+        XCTAssertFalse(app.alerts["Something went wrong"].exists)
+    }
+
+    func testAutoEditorMakesAnEdit() {
+        app.launchArguments = ["-seedAuto"]; app.launch()
+        XCTAssertTrue(app.staticTexts["Clip B"].firstMatch.waitForExistence(timeout: 120)); shot("auto-editor")
+        tap("makeEdit", 60)
+        XCTAssertTrue(app.descendants(matching: .any)["tab-properties"].firstMatch.waitForExistence(timeout: 180)); sleep(3); shot("auto-edit-timeline")
+        app.descendants(matching: .any)["preview"].firstMatch.tap(); sleep(3); shot("auto-edit-playing")
+    }
+
     func testRecreateReferenceEdit() {
         app.launchArguments = ["-seedReference"]; app.launch()
         XCTAssertTrue(app.staticTexts["Clip B"].firstMatch.waitForExistence(timeout: 120) || app.staticTexts["Clip B.mov"].firstMatch.exists)
@@ -50,7 +73,7 @@ final class WorkflowUITests: XCTestCase {
 
     func testWorkspacesOpen() {
         app.launch()
-        for w in ["effects", "plugins", "models", "presets", "styles", "queue", "settings", "space3D"] {
+        for w in ["effects", "presets", "styles", "models", "queue", "settings", "projects"] {
             tap("workspace-\(w)"); sleep(1); shot("workspace-\(w)")
             app.navigationBars.buttons.firstMatch.tap(); sleep(1)
         }

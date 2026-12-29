@@ -99,6 +99,31 @@ import Testing
             #expect(abs(p.x - (540 + w.x * 1500 / w.z)) < 1e-6)
         }
     }
+    @Test func cameraPresetsKeepLookingAtTheScene() throws {
+        for (w, h) in [(1080, 1920), (1920, 1080)] {
+            for m in [CameraMove.orbit, .crane, .pushIn, .pullOut] {
+                var c = Composition(name: "C", width: w, height: h, frameRate: 30, durationFrames: 61)
+                var l = Layer(name: "Card", content: .solid(.white), durationFrames: 61); l.is3D = true
+                var cam = Layer(name: "Cam", content: .camera(CameraSpec()), durationFrames: 61); cam.is3D = true
+                m.apply(to: &cam, compHeight: Double(h))
+                c.layers = [l, cam]
+                let e = FrameEvaluator(project: Project(name: "P", composition: c))
+                func corners(_ f: Double) throws -> [(x: Double, y: Double)] {
+                    let r = try #require(e.evaluate(c, frame: f).layers.first), q = try #require(r.matrices.first)
+                    return [(0.5, 0.5), (0, 0), (1, 1)].map { q.apply($0.0 * r.contentWidth, $0.1 * r.contentHeight) }
+                }
+                for f in stride(from: 0.0, through: 60, by: 7.5) {
+                    let p = try corners(f)[0]
+                    #expect(abs(p.x - Double(w) / 2) < Double(w) * 0.012 && abs(p.y - Double(h) / 2) < Double(h) * 0.012, "\(m) \(f) \(p)")
+                }
+                let a = try corners(0), b = try corners(60)
+                #expect(abs(a[1].x - b[1].x) + abs(a[1].y - b[1].y) > 20, "\(m) moves")
+            }
+        }
+        var still = Layer(name: "Cam", content: .camera(CameraSpec()), durationFrames: 60)
+        CameraMove.handheld.apply(to: &still, compHeight: 1920); #expect(still.expressions.count == 3)
+        CameraMove.reset.apply(to: &still, compHeight: 1920); #expect(still.expressions.isEmpty && still.transform == Transform())
+    }
     @Test func cameraMovesAndDepth() throws {
         var c = Composition(name: "C", width: 1000, height: 1000, frameRate: 30, durationFrames: 30)
         func card(_ name: String, z: Double) -> Layer {

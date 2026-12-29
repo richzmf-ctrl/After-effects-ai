@@ -1,5 +1,6 @@
 import MetalKit
 import SwiftUI
+import ZMFCore
 
 /// Draws finished frames; all compositing happens in `CompositionRenderer`.
 struct MetalPreview: UIViewRepresentable {
@@ -42,6 +43,100 @@ struct MetalPreview: UIViewRepresentable {
         return v
     }
     func updateUIView(_ v: MTKView, context: Context) { context.coordinator.texture = frame?.texture; v.setNeedsDisplay() }
+}
+
+/// The viewer: two-finger zoom and pan, dragging the selected layer, its motion path, and mask drawing.
+struct CanvasView: View {
+    @Bindable var session: ProjectSession
+    @State private var zoom = 1.0
+    @State private var offset = CGSize.zero
+    @State private var start: (zoom: Double, offset: CGSize)?
+    @State private var outline: [CGPoint] = []
+    @State private var dragFrom: (x: Double, y: Double)?
+
+    var body: some View {
+        GeometryReader { g in
+            let c = session.comp, k = min(g.size.width / Double(c.width), g.size.height / Double(c.height))
+            let frame = CGRect(x: (g.size.width - Double(c.width) * k) / 2, y: (g.size.height - Double(c.height) * k) / 2, width: Double(c.width) * k, height: Double(c.height) * k)
+            ZStack {
+                MetalPreview(frame: session.image, gpu: session.renderer.gpu)
+                overlay(frame, k)
+            }
+            .scaleEffect(zoom).offset(offset)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { withAnimation { zoom = 1; offset = .zero } }
+            .onTapGesture { if session.drawingMask == nil { session.togglePlay() } }
+            .gesture(drag(frame, k))
+            .simultaneousGesture(MagnifyGesture().onChanged { m in
+                if start == nil { start = (zoom, offset) }
+                guard let s = start else { return }
+                zoom = min(8, max(0.5, s.zoom * m.magnification))
+                // Keep the point between the fingers in place.
+                let ax = (m.startAnchor.x - 0.5) * g.size.width, ay = (m.startAnchor.y - 0.5) * g.size.height, r = zoom / s.zoom
+                offset = CGSize(width: ax - (ax - s.offset.width) * r, height: ay - (ay - s.offset.height) * r)
+            }.onEnded { _ in start = nil })
+        }
+        .clipped().background(Theme.background)
+        .accessibilityElement().accessibilityLabel("Preview").accessibilityIdentifier("preview").accessibilityAction { session.togglePlay() }
+        .overlay(alignment: .topTrailing) { if zoom != 1 { Button("\(Int(zoom * 100))%") { withAnimation { zoom = 1; offset = .zero } }.font(.caption.monospacedDigit()).buttonStyle(.bordered).padding(6).accessibilityLabel("Reset zoom") } }
+        .overlay(alignment: .top) { if session.drawingMask != nil { Button("Cancel mask") { session.drawingMask = nil; outline = [] }.buttonStyle(.borderedProminent).controlSize(.small).padding(6) } }
+    }
+
+    private func overlay(_ f: CGRect, _ k: Double) -> some View {
+        Canvas { ctx, _ in
+            if outline.count > 1 { ctx.stroke(Path { $0.addLines(outline) }, with: .color(Theme.key), lineWidth: 2 / zoom) }
+            guard !session.isPlaying, let l = session.selected else { return }
+            if let b = session.bounds(l.id) {
+                ctx.stroke(Path(CGRect(x: f.minX + b.minX * k, y: f.minY + b.minY * k, width: b.width * k, height: b.height * k)), with: .color(Theme.accent.opacity(0.8)), style: StrokeStyle(lineWidth: 1 / zoom, dash: [5 / zoom, 4 / zoom]))
+            }
+            // Where the layer travels, one dot per frame so speed is visible too.
+            let t = l.transform
+            guard t.positionX.isAnimated || t.positionY.isAnimated, l.parentID == nil, !l.is3D else { return }
+            let n = min(l.durationFrames, 600)
+            let p = (0..<n).map { i -> CGPoint in
+                let q = Double(i) * Double(l.durationFrames) / Double(n)
+                return CGPoint(x: f.midX + t.positionX.value(at: q) * k, y: f.midY + t.positionY.value(at: q) * k)
+            }
+            ctx.stroke(Path { $0.addLines(p) }, with: .color(.white.opacity(0.35)), lineWidth: 1 / zoom)
+            for q in p { ctx.fill(Path(ellipseIn: CGRect(x: q.x - 1 / zoom, y: q.y - 1 / zoom, width: 2 / zoom, height: 2 / zoom)), with: .color(.white.opacity(0.7))) }
+            for key in Set(t.positionX.keyframes.map(\.frame) + t.positionY.keyframes.map(\.frame)) {
+                let q = CGPoint(x: f.midX + t.positionX.value(at: key) * k, y: f.midY + t.positionY.value(at: key) * k), r = 3.5 / zoom
+                ctx.fill(Path(CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)), with: .color(Theme.key))
+            }
+        }.allowsHitTesting(false)
+    }
+
+    private func drag(_ f: CGRect, _ k: Double) -> some Gesture {
+        DragGesture(minimumDistance: session.drawingMask == nil ? 8 : 1).onChanged { g in
+            if session.drawingMask != nil { outline.append(g.location); return }
+            guard start == nil else { return }
+            guard let l = session.selected, !l.isLocked, l.content != .adjustment else {
+                // Nothing selected: the drag moves the view when zoomed in.
+                if zoom > 1 { if dragFrom == nil { dragFrom = (offset.width, offset.height) }; offset = CGSize(width: dragFrom!.x + g.translation.width * zoom, height: dragFrom!.y + g.translation.height * zoom) }
+                return
+            }
+            let t = Double(session.playhead - l.startFrame)
+            if dragFrom == nil { dragFrom = (l.transform.positionX.value(at: t), l.transform.positionY.value(at: t)); session.beginGesture() }
+            guard let o = dragFrom else { return }
+            func snapped(_ v: Double) -> Double { abs(v) < 10 / k ? 0 : v }
+            session.set(.transform(.positionX), on: l.id, to: snapped(o.x + g.translation.width / k))
+            session.set(.transform(.positionY), on: l.id, to: snapped(o.y + g.translation.height / k))
+        }.onEnded { _ in
+            if let id = session.drawingMask { finishMask(id, f, k) } else if dragFrom != nil { session.endGesture("Move layer") }
+            dragFrom = nil
+        }
+    }
+
+    /// Screen points into the layer's own 0…1 space.
+    private func finishMask(_ id: UUID, _ f: CGRect, _ k: Double) {
+        defer { outline = []; session.drawingMask = nil }
+        guard outline.count > 5, let l = FrameEvaluator(project: session.project).evaluate(session.comp, frame: Double(session.playhead)).layers.first(where: { $0.layer.id == id }), let m = l.matrices.first?.inverted() else { return }
+        let p = outline.map { q -> (x: Double, y: Double) in
+            let v = m.apply((q.x - f.minX) / k, (q.y - f.minY) / k)
+            return (v.x / l.contentWidth, v.y / l.contentHeight)
+        }
+        session.editLayer(id, "Draw mask") { $0.masks.append(Mask(path: p)) }
+    }
 }
 
 struct TransportBar: View {

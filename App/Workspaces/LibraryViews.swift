@@ -22,10 +22,11 @@ struct ExportView: View {
                     Picker("Format", selection: $s.format) { ForEach(ExportSettings.Format.allCases, id: \.self) { f in Text(f.title + (unsupported.contains(f) ? " (not supported here)" : "")).tag(f) } }
                     if s.format.allowsMP4 { Picker("File", selection: $s.mp4) { Text("MP4").tag(true); Text("MOV").tag(false) } }
                     if !s.format.isAudioOnly {
-                        Picker("Resolution", selection: $s.shortSide) { ForEach([720, 1080, 1440, 2160], id: \.self) { Text($0 == 2160 ? "4K" : String($0) + "p").tag($0) } }
-                        Picker("Frame rate", selection: $s.frameRate) { ForEach(Array(Set([24, 25, 30, 50, 60, 120, session.comp.frameRate])).sorted(), id: \.self) { Text("\($0.formatted(.number.precision(.fractionLength(0...2)))) fps").tag($0) } }
+                        Picker("Resolution", selection: $s.shortSide) { ForEach([480, 720, 1080, 1440, 2160], id: \.self) { Text($0 == 2160 ? "4K" : String($0) + "p").tag($0) } }
+                        Picker("Frame rate", selection: $s.frameRate) { ForEach(Array(Set([24, 25, 30, 48, 50, 60, 120, session.comp.frameRate])).sorted(), id: \.self) { Text("\($0.formatted(.number.precision(.fractionLength(0...2)))) fps").tag($0) } }
                         LabeledContent("Output", value: "\(w) × \(h)")
                     }
+                    if let e = estimate(w, h) { LabeledContent("Estimated size", value: e.formatted(.byteCount(style: .file))) }
                     if s.format.hasAlpha { Toggle("Transparent background", isOn: $s.transparent) }
                     if s.format.allowsMP4 {
                         Toggle("Custom bitrate", isOn: $custom)
@@ -47,6 +48,21 @@ struct ExportView: View {
             .task(id: "\(w)x\(h)") {
                 unsupported = await Task.detached { Set(ExportSettings.Format.allCases.filter { !ExportEngine.isSupported($0, width: w, height: h) }) }.value
             }
+        }
+    }
+
+    /// Exact for WAV, a target for compressed video, a rule of thumb for ProRes and PNG.
+    private func estimate(_ w: Int, _ h: Int) -> Int64? {
+        let t = session.comp.duration, audio = 192_000.0 / 8 * t, pixels = Double(w * h) * s.frameRate * t
+        var o = s; o.megabitsPerSecond = custom ? mbps : nil
+        return switch s.format {
+        case .wav: Int64(t * 48_000 * 4)
+        case .m4a: Int64(audio)
+        case .h264, .hevc: Int64(Double(o.bitrate(w, h)) / 8 * t + audio)
+        // Apple's published targets: 147 and 330 Mbit/s for 1080p at 29.97 fps.
+        case .prores422: Int64(pixels * 147e6 / 8 / (1920 * 1080 * 29.97))
+        case .prores4444: Int64(pixels * 330e6 / 8 / (1920 * 1080 * 29.97))
+        case .hevcAlpha, .png: nil
         }
     }
 }
@@ -92,49 +108,86 @@ private struct JobRow: View {
     }
 }
 struct EffectsLibraryView: View {
-    let bySuite: Bool
     @Environment(AppModel.self) private var model
     @State private var search = ""
-    /// Named suites from the roadmap that have no working code yet.
-    private let planned = [("Dimension 3D", "0.4.0"), ("Particle Universe", "0.4.0"), ("Particle Forms", "0.4.0"), ("PlanarTrack AI", "0.3.0"), ("Morph Studio", "0.2.0"), ("Energy Saber", "0.2.0"), ("VoiceSync AI", "0.5.0")]
+    @State private var detail: EffectDescriptor?
 
     var body: some View {
-        let items = EffectCatalog.all.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
+        let items = EffectCatalog.all.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.suite.localizedCaseInsensitiveContains(search) }
         List {
-            ForEach(Array(Set(items.map { bySuite ? $0.suite : $0.category })).sorted(), id: \.self) { g in
+            Section { Text("\(EffectCatalog.all.count) effects in \(EffectCatalog.suites.count) suites. Every setting can be keyframed.").font(.footnote).foregroundStyle(.secondary) }
+            ForEach(EffectCatalog.suites.filter { s in items.contains { $0.suite == s } }, id: \.self) { g in
                 Section(g) {
-                    ForEach(items.filter { (bySuite ? $0.suite : $0.category) == g }) { d in
-                        HStack {
-                            VStack(alignment: .leading) { Text(d.title); Text(d.parameters.map(\.title).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
-                            Spacer()
-                            if let s = model.session, let l = s.selected { Button("Apply") { s.editLayer(l.id, "Add \(d.title)") { $0.effects.append(d.make()) }; model.path = [.motion] }.buttonStyle(.bordered) }
-                        }
+                    ForEach(items.filter { $0.suite == g }) { d in
+                        Button { detail = d } label: {
+                            HStack(spacing: 12) {
+                                EffectThumbnail(key: d.id, effects: [EffectPreviewer.typical(d)]).frame(width: 78)
+                                VStack(alignment: .leading) { Text(d.title); Text(d.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                     }
                 }
             }
-            if bySuite {
-                Section("MotionFlow Pro") { Text("Optical-flow slow motion with frame blending as a fallback. Turn it on per clip under Properties > Timing > Slow motion.").font(.footnote) }
-                Section("Not available yet") { ForEach(planned, id: \.0) { LabeledContent($0.0, value: "Planned \($0.1)").foregroundStyle(.secondary) } }
-            }
-        }.searchable(text: $search).scrollContentBackground(.hidden).background(Theme.background).navigationTitle(bySuite ? "Plugin Library" : "Effects Library")
+        }
+        .searchable(text: $search).scrollContentBackground(.hidden).background(Theme.background).navigationTitle("Effects Library")
+        .sheet(item: $detail) { d in
+            // Adding needs an open project with one selected layer.
+            if let s = model.session, let l = s.selected { EffectDetail(effect: d) { s.editLayer(l.id, "Add \(d.title)") { $0.effects.append(d.make()) }; model.path = [.visualEffects] } } else { EffectDetail(effect: d) }
+        }
     }
 }
 
 struct PresetLibraryView: View {
     @Environment(AppModel.self) private var model
+    @State private var importing = false
+    @State private var group = Group.effects
+    private enum Group: String, CaseIterable { case effects = "Effects", color = "Colour", shake = "Shake", velocity = "Velocity", curves = "Curves" }
+
     var body: some View {
         List {
-            Section("Built in") { ForEach(EffectPreset.builtIn) { row($0) } }
-            Section("Mine") {
-                ForEach(model.presets) { row($0) }.onDelete { i in i.map { model.presets[$0] }.forEach(model.deletePreset) }
-                if model.presets.isEmpty { Text("In the Effects panel, choose Presets > Save these effects as a preset.").font(.footnote).foregroundStyle(.secondary) }
+            Section {
+                Picker("Kind", selection: $group) { ForEach(Group.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+                Text(note).font(.footnote).foregroundStyle(.secondary)
             }
-            Section("Curves") { ForEach(SegmentCurve.presets, id: \.name) { p in HStack { Text(p.name); Spacer(); CurveIcon(curve: p.curve).frame(width: 60, height: 34) } } }
-        }.scrollContentBackground(.hidden).background(Theme.background).navigationTitle("Preset Library")
+            switch group {
+            case .effects:
+                Section("Mine") {
+                    ForEach(model.presets) { row($0) }.onDelete { i in i.map { model.presets[$0] }.forEach(model.deletePreset) }
+                    if model.presets.isEmpty { Text("In the Effects panel, open the menu and choose Save these effects as a preset.").font(.footnote).foregroundStyle(.secondary) }
+                }
+                Section("Built in") { ForEach(EffectPreset.builtIn, id: \.name) { row($0) } }
+                Section("Looks") { ForEach(PresetLibrary.looks, id: \.name) { row($0) } }
+            case .color: ForEach(PresetLibrary.color, id: \.name) { row($0) }
+            case .shake: ForEach(PresetLibrary.shake, id: \.name) { row($0) }
+            case .velocity: ForEach(PresetLibrary.velocity) { Text($0.name) }
+            case .curves:
+                Section("Mine") {
+                    ForEach(model.curves) { curve($0.name, $0.curve) }.onDelete { i in i.map { model.curves[$0] }.forEach(model.deleteCurve) }
+                    if model.curves.isEmpty { Text("Save a curve from the keyframe tools in the graph editor.").font(.footnote).foregroundStyle(.secondary) }
+                }
+                Section("Built in") { ForEach(SegmentCurve.presets, id: \.name) { curve($0.name, $0.curve) } }
+            }
+        }
+        .scrollContentBackground(.hidden).background(Theme.background).navigationTitle("Preset Library")
+        .toolbar { Button("Import", systemImage: "square.and.arrow.down") { importing = true } }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.zmfpreset]) { if case .success(let u) = $0 { model.importPreset(u) } }
     }
+
+    /// The honest size of each list: hand-made recipes times their variations.
+    private var note: String {
+        switch group {
+        case .effects: "Adds an adjustment layer with these effects to the open project."
+        case .color: "\(PresetLibrary.color.count) grades: \(PresetLibrary.colorRecipes.count) recipes, each in 3 strengths."
+        case .shake: "\(PresetLibrary.shake.count) shakes: \(PresetLibrary.shake.count / 9) recipes, each in 3 strengths and 3 speeds."
+        case .velocity: "\(PresetLibrary.velocity.count) speed curves: \(PresetLibrary.velocityRecipes.count) shapes, each in 3 positions and 3 depths. Apply them to a video under Edit > Timing."
+        case .curves: "Easing for the space between two keyframes."
+        }
+    }
+    private func curve(_ n: String, _ c: SegmentCurve) -> some View { HStack { Text(n); Spacer(); CurveIcon(curve: c).frame(width: 60, height: 34) } }
     private func row(_ p: EffectPreset) -> some View {
-        HStack {
-            VStack(alignment: .leading) { Text(p.name); Text(p.effects.compactMap { EffectCatalog[$0.type]?.title }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
+        HStack(spacing: 12) {
+            EffectThumbnail(key: "preset." + p.name, effects: p.effects).frame(width: 78)
+            VStack(alignment: .leading) { Text(p.name); Text(p.effects.compactMap { EffectCatalog[$0.type]?.title }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
             Spacer()
             if let s = model.session { Button("Add") { s.edit("Add \(p.name)") { pr in
                 var l = Layer(name: p.name, content: .adjustment, durationFrames: pr.main.durationFrames)
@@ -154,56 +207,6 @@ struct CurveIcon: View {
     }
 }
 
-struct StyleLibraryView: View {
-    @Environment(AppModel.self) private var model
-    @State private var prompting = false
-    @State private var importing = false
-    @State private var prompt = ""
-    @State private var editing: EditStyle?
-    var body: some View {
-        List {
-            ForEach(model.styles) { s in
-                Button { editing = s } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(s.name).font(.headline)
-                        Text("\(s.category) · clips average \((s.clipLengths.reduce(0, +) / Double(max(1, s.clipLengths.count))).formatted(.number.precision(.fractionLength(1)))) s · \(Int(s.beatSync * 100))% on beat").font(.caption).foregroundStyle(.secondary)
-                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                .swipeActions { Button("Delete", role: .destructive) { model.delete(s) }; ShareLink(item: AppModel.styleURL(s)) { Text("Share") } }
-            }
-        }
-        .overlay { if model.styles.isEmpty { ContentUnavailableView("No styles yet", systemImage: "paintpalette", description: Text("Save one from an analyzed reference, describe one in words, or import a .zmfstyle file.")) } }
-        .scrollContentBackground(.hidden).background(Theme.background).navigationTitle("Style Library")
-        .toolbar { Menu { Button("From a description") { prompt = ""; prompting = true }; Button("Import file") { importing = true } } label: { Image(systemName: "plus") }.accessibilityLabel("Add style") }
-        .alert("Describe a style", isPresented: $prompting) {
-            TextField("e.g. fast silver-blue velocity edit", text: $prompt)
-            Button("Create") { if !prompt.isEmpty { model.save(EditStyle.fromPrompt(prompt, name: String(prompt.prefix(40)))) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Recognized words set clip length, transitions, motion, effects and colour.") }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.zmfstyle]) { if case .success(let u) = $0 { model.importStyle(u) } }
-        .sheet(item: $editing) { StyleEditor(style: $0) }
-    }
-}
-
-private struct StyleEditor: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State var style: EditStyle
-    var body: some View {
-        NavigationStack {
-            Form {
-                TextField("Name", text: $style.name)
-                Picker("Category", selection: $style.category) { ForEach(Array(Set(EditStyle.categories + [style.category])).sorted(), id: \.self) { Text($0) } }
-                TextField("Description", text: $style.notes, axis: .vertical)
-                ValueRow(title: "Cuts on beat", unit: "%", value: style.beatSync * 100, range: 0...100, onBegin: {}, onChange: { style.beatSync = min(max($0 / 100, 0), 1) }, onEnd: {})
-                Section("Transitions") { ForEach(style.transitions.sorted { $0.value > $1.value }, id: \.key) { LabeledContent(TransitionKind(rawValue: $0.key)?.title ?? $0.key, value: "\(Int($0.value * 100))%") } }
-                Section("Effects") { ForEach(style.effects, id: \.type) { LabeledContent(EffectCatalog[$0.type]?.title ?? "Motion blur", value: "\(Int($0.frequency * 100))% of clips") } }
-            }.navigationTitle("Style").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Save") { model.save(style); dismiss() } } }
-        }
-    }
-}
-
 struct AssetManagerView: View {
     let session: ProjectSession
     @State private var relinking: MediaAsset?
@@ -213,7 +216,7 @@ struct AssetManagerView: View {
             Section { MediaImportButtons(onError: { session.error = $0 }) { session.importFiles($0, addToTimeline: false) } }
             ForEach(session.project.assets) { a in
                 HStack {
-                    Image(systemName: missing.contains(a.id) ? "exclamationmark.triangle.fill" : a.kind == .video ? "film" : a.kind == .image ? "photo" : "music.note").foregroundStyle(missing.contains(a.id) ? .orange : Theme.accent)
+                    Image(systemName: missing.contains(a.id) ? "exclamationmark.triangle.fill" : a.kind.icon).foregroundStyle(missing.contains(a.id) ? .orange : Theme.accent)
                     VStack(alignment: .leading) {
                         Text(a.name).lineLimit(1)
                         Text(missing.contains(a.id) ? "File missing" : [a.kind == .audio ? nil : "\(a.width)×\(a.height)", a.kind == .image ? nil : timecode(a.duration), used.contains(a.id) ? "in use" : a.id == session.project.referenceAssetID ? "reference" : "unused"].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
@@ -223,8 +226,8 @@ struct AssetManagerView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden).background(Theme.background).navigationTitle("Asset Manager").sessionChrome(session)
-        .fileImporter(isPresented: Binding(get: { relinking != nil }, set: { if !$0 { relinking = nil } }), allowedContentTypes: [.movie, .image, .audio]) { [relinking] in
+        .scrollContentBackground(.hidden).background(Theme.background).navigationTitle("Media Browser").sessionChrome(session)
+        .fileImporter(isPresented: Binding(get: { relinking != nil }, set: { if !$0 { relinking = nil } }), allowedContentTypes: [.movie, .image, .audio, .threeDContent, .usdz]) { [relinking] in
             if case .success(let u) = $0, let a = relinking { session.relink(a, to: u) }
         }
     }
@@ -254,17 +257,25 @@ struct CompositionsView: View {
 
 struct ModelManagerView: View {
     @State private var flow = "Checking…"
+    @State private var speech = "Checking…"
     var body: some View {
         List {
-            Section { Text("This version uses models that ship with iOS, so there is nothing to download and nothing leaves the device.").font(.footnote) }
-            Section("In use") {
-                LabeledContent("Optical flow (MotionFlow)", value: flow)
-                LabeledContent("Text recognition", value: "Ready"); LabeledContent("Face and saliency detection", value: "Ready")
-                LabeledContent("Command rewording", value: LocalLanguageModel.status)
+            Section { Text("The app ships no models of its own and downloads none. It uses the ones built into iOS, and everything runs on this device.").font(.footnote) }
+            Section("Apple's models (AI)") {
+                LabeledContent("Optical flow for slow motion", value: flow)
+                LabeledContent("Person cut-out", value: "Ready"); LabeledContent("Face and subject tracking", value: "Ready"); LabeledContent("Text in reference videos", value: "Ready")
+                LabeledContent("Captions from speech", value: speech)
+                LabeledContent("Rewording of commands", value: LocalLanguageModel.status)
             }
-            Section("Not available yet") { ForEach([("Downloadable Core ML models", "0.2.0"), ("Subject masking", "0.3.0"), ("Depth estimation", "0.3.0"), ("Speech transcription", "0.5.0"), ("AI upscaling", "0.3.0")], id: \.0) { LabeledContent($0.0, value: "Planned \($0.1)").foregroundStyle(.secondary) } }
+            Section("Measured, not AI") {
+                ForEach(["Beats, tempo and drops", "Cuts, transitions and speed in references", "Stabiliser", "Silence removal and voice clean-up", "Noise reduction, sharpening and upscaling", "Auto editor and assistant commands"], id: \.self) { Text($0) }
+            }
+            Section("Not available") { ForEach(["AI upscaling", "Face restoration", "Vocal separation", "Depth from a single picture"], id: \.self) { Text($0).foregroundStyle(.secondary) } }
         }.scrollContentBackground(.hidden).background(Theme.background).navigationTitle("AI Model Manager")
-            .task { flow = await Task.detached { OpticalFlowEngine.calibratedSign() != 0 }.value ? "Ready" : "Unavailable, using frame blending" }
+            .task {
+                flow = await Task.detached { OpticalFlowEngine.calibratedSign() != 0 }.value ? "Ready" : "Unavailable, using the app's own"
+                speech = ClipAnalysis.speechStatus
+            }
     }
 }
 
@@ -272,6 +283,8 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var cache: Int64 = 0
     @State private var projects: Int64 = 0
+    @State private var sizes: [(ProjectSummary, Int64)] = []
+    @State private var exports: Int64 = 0
     var body: some View {
         @Bindable var model = model
         Form {
@@ -279,15 +292,24 @@ struct SettingsView: View {
             Toggle("Haptic feedback", isOn: $model.haptics)
             Section("Storage") {
                 LabeledContent("Projects", value: projects.formatted(.byteCount(style: .file))); LabeledContent("Cache", value: cache.formatted(.byteCount(style: .file))); LabeledContent("Free space", value: ProjectStore.freeSpace.formatted(.byteCount(style: .file)))
+                LabeledContent("Exports", value: exports.formatted(.byteCount(style: .file)))
+                ForEach(sizes, id: \.0.id) { p, n in LabeledContent(p.name, value: n.formatted(.byteCount(style: .file))).font(.footnote).foregroundStyle(.secondary) }
+                Button("Delete proxies") { for p in model.projects { try? FileManager.default.removeItem(at: p.url.appendingPathComponent("proxies")) }; measure() }
                 Button("Clear cache") { try? FileManager.default.removeItem(at: AudioDecoder.cacheFolder); measure() }
             }
             Section("About") {
                 LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                LabeledContent("Release", value: "The Ultimate Editing Update"); LabeledContent("Made by", value: "ZMF Studios")
                 Text("Processing happens on this device. The app contacts the internet only when you paste a video link.").font(.footnote).foregroundStyle(.secondary)
             }
         }.scrollContentBackground(.hidden).background(Theme.background).navigationTitle("Settings").onAppear(perform: measure)
     }
     private func measure() {
-        Task { let r = await Task.detached { (ProjectStore.size(of: AudioDecoder.cacheFolder), ProjectStore.size(of: ProjectStore.folder)) }.value; cache = r.0; projects = r.1 }
+        let list = model.projects
+        Task {
+            let r = await Task.detached { (cache: ProjectStore.size(of: AudioDecoder.cacheFolder), exports: ProjectStore.size(of: RenderQueue.folder), each: list.map { ProjectStore.size(of: $0.url) }) }.value
+            cache = r.cache; exports = r.exports; projects = r.each.reduce(0, +)
+            sizes = Array(zip(list, r.each).sorted { $0.1 > $1.1 }.prefix(8))
+        }
     }
 }

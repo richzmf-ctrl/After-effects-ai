@@ -11,18 +11,57 @@ struct ProjectSummary: Identifiable, Hashable {
     var modified: Date
     var detail: String
     var isReference: Bool
+    var folder: String?
+    var thumbnail: URL { ProjectStore.thumbnail(url) }
 }
 
 /// File locations and copying. Originals are only ever read.
 enum ProjectStore {
     static var folder: URL { URL.documentsDirectory.appendingPathComponent("Projects") }
 
+    static func thumbnail(_ package: URL) -> URL { package.appendingPathComponent("thumbnail.jpg") }
+
+    // MARK: Folders
+
+    /// Folder names by project file name. Files stay where they are, so shared and backed-up projects keep working.
+    static var folders: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: "projectFolders") as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "projectFolders") }
+    }
+
+    // MARK: Backups
+
+    private static let backupLimit = 12
+    static func backupFolder(_ package: URL) -> URL { package.appendingPathComponent("backups", isDirectory: true) }
+
+    /// Keeps a copy of the project file at most every five minutes, oldest dropped first.
+    static func backUp(_ package: URL) {
+        let fm = FileManager.default, dir = backupFolder(package), known = backups(package)
+        if let last = known.first, last.date.timeIntervalSinceNow > -300 { return }
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? fm.copyItem(at: ProjectArchive.projectFile(in: package), to: dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970)).json"))
+        for old in known.dropFirst(backupLimit - 1) { try? fm.removeItem(at: old.url) }
+    }
+
+    /// Newest first.
+    static func backups(_ package: URL) -> [(url: URL, date: Date)] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: backupFolder(package), includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { u in Double(u.deletingPathExtension().lastPathComponent).map { (u, Date(timeIntervalSince1970: $0)) } }.sorted { $0.1 > $1.1 }
+    }
+
+    static func rename(_ s: ProjectSummary, to name: String) throws {
+        var p = try ProjectArchive.load(from: s.url)
+        p.name = name
+        try ProjectArchive.save(p, to: s.url)
+    }
+
     static func list() -> [ProjectSummary] {
         let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let folders = Self.folders
         return urls.filter { ProjectArchive.readableExtensions.contains($0.pathExtension) }.compactMap { u in
             guard let p = try? ProjectArchive.load(from: u) else { return nil }
             let c = p.main
-            return ProjectSummary(url: u, name: p.name, modified: p.modified, detail: "\(c.width)×\(c.height) · \(c.frameRate.formatted(.number.precision(.fractionLength(0...2)))) fps · \(timecode(c.duration))", isReference: p.referenceAssetID != nil)
+            return ProjectSummary(url: u, name: p.name, modified: p.modified, detail: "\(c.width)×\(c.height) · \(c.frameRate.formatted(.number.precision(.fractionLength(0...2)))) fps · \(timecode(c.duration))", isReference: p.referenceAssetID != nil, folder: folders[u.lastPathComponent])
         }.sorted { $0.modified > $1.modified }
     }
 
@@ -38,8 +77,17 @@ enum ProjectStore {
         var p = try ProjectArchive.load(from: s.url)
         p.id = UUID(); p.name += " copy"; p.modified = Date()
         let url = try create(p)
-        for f in try FileManager.default.contentsOfDirectory(at: s.url.appendingPathComponent(ProjectArchive.mediaFolder), includingPropertiesForKeys: nil) {
-            try FileManager.default.copyItem(at: f, to: url.appendingPathComponent(ProjectArchive.mediaFolder).appendingPathComponent(f.lastPathComponent))
+        try copyFiles(from: s.url, to: url)
+    }
+
+    /// Media and lookup tables; proxies and backups are made again as needed.
+    private static func copyFiles(from a: URL, to b: URL) throws {
+        let fm = FileManager.default
+        for dir in [ProjectArchive.mediaFolder, "luts"] {
+            let from = a.appendingPathComponent(dir), to = b.appendingPathComponent(dir)
+            guard let files = try? fm.contentsOfDirectory(at: from, includingPropertiesForKeys: nil) else { continue }
+            try fm.createDirectory(at: to, withIntermediateDirectories: true)
+            for f in files where !fm.fileExists(atPath: to.appendingPathComponent(f.lastPathComponent).path) { try fm.copyItem(at: f, to: to.appendingPathComponent(f.lastPathComponent)) }
         }
     }
 
@@ -48,10 +96,7 @@ enum ProjectStore {
         let scoped = url.startAccessingSecurityScopedResource(); defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let p = try ProjectArchive.load(from: url)
         let dst = try create(p)
-        for a in p.assets {
-            let from = ProjectArchive.mediaURL(a, in: url)
-            if FileManager.default.fileExists(atPath: from.path) { try FileManager.default.copyItem(at: from, to: ProjectArchive.mediaURL(a, in: dst)) }
-        }
+        try copyFiles(from: url, to: dst)
         return dst
     }
 
@@ -64,6 +109,11 @@ enum ProjectStore {
         try FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: url, to: dst)
         do {
+            if ObjectRenderer.fileExtensions.contains(ext) {
+                // Loading it once proves that it can be drawn.
+                _ = try ObjectRenderer.load(dst)
+                return MediaAsset(name: title, kind: .model, fileName: file)
+            }
             if let s = CGImageSourceCreateWithURL(dst as CFURL, nil), let p = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any],
                var w = p[kCGImagePropertyPixelWidth] as? Int, var h = p[kCGImagePropertyPixelHeight] as? Int {
                 if let o = p[kCGImagePropertyOrientation] as? Int, o > 4 { swap(&w, &h) }
@@ -138,4 +188,7 @@ struct PickedImage: Transferable {
 extension UTType {
     static let zmfproject = UTType(exportedAs: "com.zmfstudios.afterfx.project")
     static let zmfstyle = UTType(exportedAs: "com.zmfstudios.afterfx.style")
+    static let zmfpreset = UTType(exportedAs: "com.zmfstudios.afterfx.effects")
+    static let zmfdna = UTType(exportedAs: "com.zmfstudios.afterfx.editdna")
+    static let cubeLUT = UTType(importedAs: "com.adobe.cube-lut")
 }

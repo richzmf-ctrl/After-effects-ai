@@ -33,6 +33,8 @@ public struct ReconstructionOptions: Sendable, Equatable {
     public var interpolation = FrameInterpolationMode.blend
     /// How far transitions move, blur and glow.
     public var transitionStrength = 1.0
+    /// Another frame size than the reference's; positions and moves scale with it.
+    public var width: Int?, height: Int?
     public init() {}
 }
 
@@ -50,7 +52,7 @@ public enum Reconstructor {
     public static func build(_ bp: ReferenceBlueprint, assignments: [ClipAssignment], assets: [MediaAsset],
                              audioAssetID: UUID? = nil, options: ReconstructionOptions = .init(),
                              existing: Composition? = nil) -> Composition {
-        let (w, h) = outputSize(bp)
+        let own = outputSize(bp), w = max(2, options.width ?? own.0), h = max(2, options.height ?? own.1)
         var comp = Composition(name: "Reconstruction", width: w, height: h, frameRate: bp.frameRate, durationFrames: max(1, bp.frameCount))
         if let existing { comp.id = existing.id; comp.name = existing.name }
         let byShot = Dictionary(assignments.map { ($0.shot, $0) }, uniquingKeysWith: { _, b in b })

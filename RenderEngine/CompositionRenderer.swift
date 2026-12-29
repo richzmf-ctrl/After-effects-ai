@@ -254,10 +254,13 @@ actor CompositionRenderer {
 
     private func object(_ cb: FrameScope, _ kind: ObjectRenderer.Kind, _ l: ResolvedLayer, inset: Double, _ sc: Scene) throws -> MTLTexture? {
         let k = sc.settings.scale
-        let out = try cb.temp(max(1, Int(l.contentWidth * k)), max(1, Int(l.contentHeight * k)))
-        guard try media.objects.draw(kind, into: out, commandBuffer: cb.buffer, frame: CGSize(width: l.contentWidth - inset * 2, height: l.contentHeight - inset * 2), inset: inset,
+        let w = max(1, Int(l.contentWidth * k)), h = max(1, Int(l.contentHeight * k))
+        // Drawn at twice the size and averaged, which gives smooth edges.
+        let dense = max(w, h) <= 2048 ? 2 : 1, raw = try cb.temp(w * dense, h * dense)
+        guard try media.objects.draw(kind, into: raw, commandBuffer: cb.buffer, frame: CGSize(width: l.contentWidth - inset * 2, height: l.contentHeight - inset * 2), inset: inset,
                                      rotation: l.objectRotation, lights: l.lights, holds: &cb.holds) else { return nil }
-        return out
+        var linear: Float = media.objects.isLinear ? 1 : 0
+        return try pass(cb, "object_resolve", [raw], &linear, w, h)
     }
 
     // MARK: Effects

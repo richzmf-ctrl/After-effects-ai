@@ -18,7 +18,7 @@ let package = Package(
     targets: [
         // Frame analysis is numeric inner loops: unoptimised builds are ~50x slower.
         .target(name: "ZMFCore", path: ".", exclude: ["App", "GraphEditor", "MetalShaders", "RenderEngine", "Resources", "Models", "Tests", "Scripts", "Documentation",
-                                                        "project.yml", "README.md", "FEATURE_STATUS.md", "THIRD_PARTY_LICENSES.md"],
+                                                        "project.yml", "README.md", "CLAUDE.md", "LICENSE", "FEATURE_STATUS.md", "THIRD_PARTY_LICENSES.md"],
                 sources: engine, swiftSettings: [.unsafeFlags(["-O"])]),
         .executableTarget(name: "zmf-analyze", dependencies: ["ZMFCore"], path: "Scripts/zmf-analyze"),
         .testTarget(name: "ZMFCoreTests", dependencies: ["ZMFCore"], path: "Tests/CoreTests", resources: [.copy("Fixtures")], swiftSettings: [.unsafeFlags(["-O"], .when(platforms: [.linux]))]),

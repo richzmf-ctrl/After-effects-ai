@@ -69,65 +69,93 @@ struct StyleEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("Name", text: $style.name)
-                    TextField("Description", text: $style.notes, axis: .vertical)
-                }
-                Section("Rhythm") {
-                    row("Average clip", " s", 0.15...8, average) { v in let k = v / max(0.01, average); style.clipLengths = style.clipLengths.map { min(max($0 * k, 0.1), 20) } }
-                    row("Cuts on beat", "%", 0...100, style.beatSync * 100) { style.beatSync = $0 / 100 }
-                    row("Playback speed", "×", 0.2...3, style.averageSpeed) { style.averageSpeed = $0 }
-                    row("Clips played backwards", "%", 0...100, style.reverseShare * 100) { style.reverseShare = $0 / 100 }
-                    Toggle("Alternate forward and backward", isOn: $style.alternatesDirection)
-                    Toggle("Turn around inside clips", isOn: $style.boomerang)
-                    Toggle("New speed ramp on every beat", isOn: $style.rampsEachBeat)
-                    Menu("Speed curves: \(style.speedProfiles.count)") {
-                        ForEach(PresetLibrary.velocity.filter { $0.name.hasSuffix("middle, strong") }) { v in Button(v.name) { style.speedProfiles.append(v.profile) } }
-                        Button("Remove all", role: .destructive) { style.speedProfiles = [] }
-                    }
-                }
-                Section {
-                    ForEach(style.transitions.keys.sorted(), id: \.self) { k in
-                        row(TransitionKind(rawValue: k)?.title ?? k, "%", 0...100, (style.transitions[k] ?? 0) * 100) { style.transitions[k] = $0 / 100 }
-                    }.onDelete { i in let keys = style.transitions.keys.sorted(); i.forEach { style.transitions[keys[$0]] = nil } }
-                    Menu("Add transition") { ForEach(TransitionKind.allCases.filter { style.transitions[$0.rawValue] == nil }, id: \.self) { k in Button(k.title) { style.transitions[k.rawValue] = 0.25 } } }
-                    row("Length", " s", 0.05...2, style.transitionLength) { style.transitionLength = $0 }
-                    row("Strength", "%", 10...250, style.transitionStrength * 100) { style.transitionStrength = $0 / 100 }
-                } header: { Text("Transitions") } footer: { Text("Shares are compared with each other; they don't have to add up to 100.") }
-                Section("On the beat") {
-                    ForEach($style.beatHits, id: \.self) { $h in
-                        DisclosureGroup("\(Self.name(h.move)), \(h.every == 1 ? "every beat" : "every \(h.every) beats")") {
-                            Picker("Move", selection: $h.move) { ForEach(EditStyle.BeatHit.Move.allCases, id: \.self) { Text(Self.name($0)).tag($0) } }
-                            row("Amount", "%", 0...300, h.amount * 100) { h.amount = $0 / 100 }
-                            Stepper("Every \(h.every) beat\(h.every == 1 ? "" : "s")", value: $h.every, in: 1...16)
-                            row("Settles in", " s", 0.05...2, h.decay) { h.decay = $0 }
-                            Toggle("Alternate direction", isOn: $h.alternate)
-                        }
-                    }.onDelete { style.beatHits.remove(atOffsets: $0) }
-                    Button("Add beat movement") { style.beatHits.append(EditStyle.BeatHit(.zoom, 0.8 + Double(style.beatHits.count) * 0.01)) }
-                }
-                effects("Effects on clips", $style.effects, frequency: true)
-                effects("Look over everything", $style.look, frequency: false)
-                Section("Atmosphere") {
-                    ForEach(style.overlays.indices, id: \.self) { i in row(style.overlays[i].particles, "%", 0...100, style.overlays[i].opacity * 100) { style.overlays[i].opacity = $0 / 100 } }.onDelete { style.overlays.remove(atOffsets: $0) }
-                    Menu("Add particles") { ForEach(ParticleSpec.presets, id: \.preset) { p in Button(p.preset) { style.overlays.append(.init(p.preset, 0.5)) } } }
-                    row("Cinema bars", "%", 0...20, style.letterbox * 100) { style.letterbox = $0 / 100 }
-                    row("Fade in", " s", 0...3, style.fadeIn) { style.fadeIn = $0 }
-                    row("Fade out", " s", 0...4, style.fadeOut) { style.fadeOut = $0 }
-                }
-                Section("Movement and framing") {
-                    row("Slant", "°", -30...30, style.skew) { style.skew = $0 }
-                    row("Motion blur shutter", "°", 0...720, style.shutterAngle) { style.shutterAngle = $0 }
-                    Toggle("Keep the subject in frame", isOn: $style.framing.centersSubject); Toggle("Zoom towards the subject", isOn: $style.framing.zoomsToSubject)
-                    Picker("Slow motion", selection: $style.interpolation) { ForEach(FrameInterpolationMode.allCases, id: \.self) { Text($0.title).tag($0) } }
-                    if !style.motions.isEmpty { LabeledContent("Clip movements", value: "\(style.motions.count)"); Button("Remove clip movements", role: .destructive) { style.motions = [] } }
-                }
-            }
+            Form { about; rhythm; transitions; beats; effectLists; atmosphere; framing }
             .navigationTitle(isNew ? "New style" : "Style").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { model.save(style); dismiss() }.disabled(style.name.isEmpty || style.clipLengths.isEmpty) }
+            }
+        }
+    }
+
+    @ViewBuilder private var about: some View {
+        Section {
+            TextField("Name", text: $style.name)
+            TextField("Description", text: $style.notes, axis: .vertical)
+        }
+    }
+
+    @ViewBuilder private var rhythm: some View {
+        Section("Rhythm") {
+            row("Average clip", " s", 0.15...8, average) { v in let k = v / max(0.01, average); style.clipLengths = style.clipLengths.map { min(max($0 * k, 0.1), 20) } }
+            row("Cuts on beat", "%", 0...100, style.beatSync * 100) { style.beatSync = $0 / 100 }
+            row("Playback speed", "×", 0.2...3, style.averageSpeed) { style.averageSpeed = $0 }
+            row("Clips played backwards", "%", 0...100, style.reverseShare * 100) { style.reverseShare = $0 / 100 }
+            Toggle("Alternate forward and backward", isOn: $style.alternatesDirection)
+            Toggle("Turn around inside clips", isOn: $style.boomerang)
+            Toggle("New speed ramp on every beat", isOn: $style.rampsEachBeat)
+            Menu("Speed curves: \(style.speedProfiles.count)") {
+                ForEach(PresetLibrary.velocity.filter { $0.name.hasSuffix("middle, strong") }) { v in Button(v.name) { style.speedProfiles.append(v.profile) } }
+                Button("Remove all", role: .destructive) { style.speedProfiles = [] }
+            }
+        }
+    }
+
+    @ViewBuilder private var transitions: some View {
+        Section {
+            ForEach(style.transitions.keys.sorted(), id: \.self) { k in
+                row(TransitionKind(rawValue: k)?.title ?? k, "%", 0...100, (style.transitions[k] ?? 0) * 100) { style.transitions[k] = $0 / 100 }
+            }.onDelete { i in let keys = style.transitions.keys.sorted(); i.forEach { style.transitions[keys[$0]] = nil } }
+            Menu("Add transition") { ForEach(TransitionKind.allCases.filter { style.transitions[$0.rawValue] == nil }, id: \.self) { k in Button(k.title) { style.transitions[k.rawValue] = 0.25 } } }
+            row("Length", " s", 0.05...2, style.transitionLength) { style.transitionLength = $0 }
+            row("Strength", "%", 10...250, style.transitionStrength * 100) { style.transitionStrength = $0 / 100 }
+        } header: { Text("Transitions") } footer: { Text("Shares are compared with each other; they don't have to add up to 100.") }
+    }
+
+    @ViewBuilder private var beats: some View {
+        Section("On the beat") {
+            ForEach(style.beatHits.indices, id: \.self) { i in
+                beat(i)
+            }.onDelete { style.beatHits.remove(atOffsets: $0) }
+            Button("Add beat movement") { style.beatHits.append(EditStyle.BeatHit(.zoom)) }
+        }
+    }
+
+    @ViewBuilder private var effectLists: some View {
+        effects("Effects on clips", $style.effects, frequency: true)
+        effects("Look over everything", $style.look, frequency: false)
+    }
+
+    @ViewBuilder private var atmosphere: some View {
+        Section("Atmosphere") {
+            ForEach(style.overlays.indices, id: \.self) { i in row(style.overlays[i].particles, "%", 0...100, style.overlays[i].opacity * 100) { style.overlays[i].opacity = $0 / 100 } }.onDelete { style.overlays.remove(atOffsets: $0) }
+            Menu("Add particles") { ForEach(ParticleSpec.presets, id: \.preset) { p in Button(p.preset) { style.overlays.append(.init(p.preset, 0.5)) } } }
+            row("Cinema bars", "%", 0...20, style.letterbox * 100) { style.letterbox = $0 / 100 }
+            row("Fade in", " s", 0...3, style.fadeIn) { style.fadeIn = $0 }
+            row("Fade out", " s", 0...4, style.fadeOut) { style.fadeOut = $0 }
+        }
+    }
+
+    @ViewBuilder private var framing: some View {
+        Section("Movement and framing") {
+            row("Slant", "°", -30...30, style.skew) { style.skew = $0 }
+            row("Motion blur shutter", "°", 0...720, style.shutterAngle) { style.shutterAngle = $0 }
+            Toggle("Keep the subject in frame", isOn: $style.framing.centersSubject); Toggle("Zoom towards the subject", isOn: $style.framing.zoomsToSubject)
+            Picker("Slow motion", selection: $style.interpolation) { ForEach(FrameInterpolationMode.allCases, id: \.self) { Text($0.title).tag($0) } }
+            if !style.motions.isEmpty { LabeledContent("Clip movements", value: "\(style.motions.count)"); Button("Remove clip movements", role: .destructive) { style.motions = [] } }
+        }
+    }
+
+    @ViewBuilder private func beat(_ i: Int) -> some View {
+        // Deleting a row can redraw it once more with its old index.
+        if style.beatHits.indices.contains(i) {
+            let h = style.beatHits[i]
+            DisclosureGroup("\(Self.name(h.move)), \(h.every == 1 ? "every beat" : "every \(h.every) beats")") {
+                Picker("Move", selection: $style.beatHits[i].move) { ForEach(EditStyle.BeatHit.Move.allCases, id: \.self) { Text(Self.name($0)).tag($0) } }
+                row("Amount", "%", 0...300, h.amount * 100) { style.beatHits[i].amount = $0 / 100 }
+                Stepper("Every \(h.every) beat\(h.every == 1 ? "" : "s")", value: $style.beatHits[i].every, in: 1...16)
+                row("Settles in", " s", 0.05...2, h.decay) { style.beatHits[i].decay = $0 }
+                Toggle("Alternate direction", isOn: $style.beatHits[i].alternate)
             }
         }
     }

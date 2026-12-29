@@ -49,8 +49,8 @@ struct MetalPreview: UIViewRepresentable {
 struct CanvasView: View {
     @Bindable var session: ProjectSession
     @State private var zoom = 1.0
-    @State private var offset = CGSize.zero
-    @State private var start: (zoom: Double, offset: CGSize)?
+    @State private var pan = CGSize.zero
+    @State private var start: (zoom: Double, pan: CGSize)?
     @State private var outline: [CGPoint] = []
     @State private var dragFrom: (x: Double, y: Double)?
 
@@ -62,23 +62,23 @@ struct CanvasView: View {
                 MetalPreview(frame: session.image, gpu: session.renderer.gpu)
                 overlay(frame, k)
             }
-            .scaleEffect(zoom).offset(offset)
+            .scaleEffect(zoom).offset(pan)
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { withAnimation { zoom = 1; offset = .zero } }
+            .onTapGesture(count: 2) { withAnimation { zoom = 1; pan = .zero } }
             .onTapGesture { if session.drawingMask == nil { session.togglePlay() } }
             .gesture(drag(frame, k))
             .simultaneousGesture(MagnifyGesture().onChanged { m in
-                if start == nil { start = (zoom, offset) }
+                if start == nil { start = (zoom, pan) }
                 guard let s = start else { return }
                 zoom = min(8, max(0.5, s.zoom * m.magnification))
                 // Keep the point between the fingers in place.
                 let ax = (m.startAnchor.x - 0.5) * g.size.width, ay = (m.startAnchor.y - 0.5) * g.size.height, r = zoom / s.zoom
-                offset = CGSize(width: ax - (ax - s.offset.width) * r, height: ay - (ay - s.offset.height) * r)
+                pan = CGSize(width: ax - (ax - s.pan.width) * r, height: ay - (ay - s.pan.height) * r)
             }.onEnded { _ in start = nil })
         }
         .clipped().background(Theme.background)
         .accessibilityElement().accessibilityLabel("Preview").accessibilityIdentifier("preview").accessibilityAction { session.togglePlay() }
-        .overlay(alignment: .topTrailing) { if zoom != 1 { Button("\(Int(zoom * 100))%") { withAnimation { zoom = 1; offset = .zero } }.font(.caption.monospacedDigit()).buttonStyle(.bordered).padding(6).accessibilityLabel("Reset zoom") } }
+        .overlay(alignment: .topTrailing) { if zoom != 1 { Button("\(Int(zoom * 100))%") { withAnimation { zoom = 1; pan = .zero } }.font(.caption.monospacedDigit()).buttonStyle(.bordered).padding(6).accessibilityLabel("Reset zoom") } }
         .overlay(alignment: .top) { if session.drawingMask != nil { Button("Cancel mask") { session.drawingMask = nil; outline = [] }.buttonStyle(.borderedProminent).controlSize(.small).padding(6) } }
     }
 
@@ -112,7 +112,7 @@ struct CanvasView: View {
             guard start == nil else { return }
             guard let l = session.selected, !l.isLocked, l.content != .adjustment else {
                 // Nothing selected: the drag moves the view when zoomed in.
-                if zoom > 1 { if dragFrom == nil { dragFrom = (offset.width, offset.height) }; offset = CGSize(width: dragFrom!.x + g.translation.width * zoom, height: dragFrom!.y + g.translation.height * zoom) }
+                if zoom > 1 { if dragFrom == nil { dragFrom = (pan.width, pan.height) }; pan = CGSize(width: dragFrom!.x + g.translation.width * zoom, height: dragFrom!.y + g.translation.height * zoom) }
                 return
             }
             let t = Double(session.playhead - l.startFrame)

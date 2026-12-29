@@ -106,28 +106,49 @@ struct AutoEditorView: View {
             if ownLength { slider("Length", $length, 3...120, unit: " s") }
             percent("Style intensity", \.intensity)
             percent("Shake", \.shake); percent("Glow", \.glow); percent("Velocity", \.velocity)
-            DisclosureGroup("More settings") {
-                VStack(spacing: 10) {
-                    percent("Transition frequency", \.transitionFrequency); percent("Beat sensitivity", \.beatSensitivity, 0...100)
-                    percent("Motion blur", \.motionBlur); percent("Colour treatment", \.color); percent("Clip length", \.clipLength, 30...300)
-                    Toggle("Follow faces and subjects", isOn: $o.tracksSubject); Toggle("Even out clip brightness", isOn: $o.matchesBrightness)
-                    MenuRow("Slow-motion quality", selection: $o.quality) { ForEach(AutoEditOptions.Quality.allCases, id: \.self) { Text($0.title).tag($0) } }
-                    Text(o.quality.note).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    MenuRow("Frame rate", selection: $o.frameRate) { Text("From the style").tag(Double?.none); ForEach([24.0, 25, 30, 48, 50, 60], id: \.self) { Text("\(Int($0)) fps").tag(Optional($0)) } }
-                    if let m = session.project.asset(musicID), m.duration > 5 {
-                        Toggle("Pick the best part of the song", isOn: Binding(get: { o.musicStart == nil }, set: { o.musicStart = $0 ? nil : 0 }))
-                        if let s = o.musicStart { slider("Song starts at", Binding(get: { s }, set: { o.musicStart = $0 }), 0...max(1, m.duration - 3), unit: " s") }
-                    }
-                    TextField("Opening title (optional)", text: $o.title).textFieldStyle(.roundedBorder)
-                    if !o.title.isEmpty { Button("Title look: \(o.titleStyle)") { typography = true }.frame(maxWidth: .infinity, alignment: .leading) }
-                    HStack {
-                        Text("Variation \(o.seed)"); Spacer()
-                        Button { o.seed = o.seed % 9999 + 1 } label: { Label("New variation", systemImage: "dice") }.buttonStyle(.bordered)
-                    }
-                    Text("The same clips, settings and variation always give the same edit.").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                }.font(.subheadline).padding(.top, 8)
-            }.font(.subheadline)
+            DisclosureGroup("More settings") { more.font(.subheadline).padding(.top, 8) }.font(.subheadline)
         }.card()
+    }
+
+    private var more: some View {
+        VStack(spacing: 10) {
+            percent("Transition frequency", \.transitionFrequency)
+            percent("Beat sensitivity", \.beatSensitivity, 0...100)
+            percent("Motion blur", \.motionBlur)
+            percent("Colour treatment", \.color)
+            percent("Clip length", \.clipLength, 30...300)
+            Toggle("Follow faces and subjects", isOn: $o.tracksSubject)
+            Toggle("Even out clip brightness", isOn: $o.matchesBrightness)
+            quality
+            song
+            variation
+        }
+    }
+
+    @ViewBuilder private var quality: some View {
+        MenuRow("Slow-motion quality", selection: $o.quality) { ForEach(AutoEditOptions.Quality.allCases, id: \.self) { Text($0.title).tag($0) } }
+        Text(o.quality.note).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        MenuRow("Frame rate", selection: $o.frameRate) {
+            Text("From the style").tag(Double?.none)
+            ForEach([24.0, 25.0, 30.0, 48.0, 50.0, 60.0], id: \.self) { Text("\(Int($0)) fps").tag(Optional($0)) }
+        }
+    }
+
+    @ViewBuilder private var song: some View {
+        if let m = session.project.asset(musicID), m.duration > 5 {
+            Toggle("Pick the best part of the song", isOn: Binding(get: { o.musicStart == nil }, set: { o.musicStart = $0 ? nil : 0 }))
+            if let s = o.musicStart { slider("Song starts at", Binding(get: { s }, set: { o.musicStart = $0 }), 0...max(1, m.duration - 3), unit: " s") }
+        }
+        TextField("Opening title (optional)", text: $o.title).textFieldStyle(.roundedBorder)
+        if !o.title.isEmpty { Button("Title look: \(o.titleStyle)") { typography = true }.frame(maxWidth: .infinity, alignment: .leading) }
+    }
+
+    @ViewBuilder private var variation: some View {
+        HStack {
+            Text("Variation \(o.seed)"); Spacer()
+            Button { o.seed = o.seed % 9999 + 1 } label: { Label("New variation", systemImage: "dice") }.buttonStyle(.bordered)
+        }
+        Text("The same clips, settings and variation always give the same edit.").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var notes: some View {

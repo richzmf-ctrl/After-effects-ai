@@ -29,6 +29,30 @@ final class ObjectRenderer {
         renderer = SCNRenderer(device: gpu.device, options: nil)
     }
 
+    /// Whether SceneKit writes linear light into float textures. Its documentation doesn't say, so a
+    /// half-grey plane is drawn once and measured: 0.5 comes back as 0.5, or as 0.214 when linear.
+    private(set) lazy var isLinear: Bool = {
+        let n = 32, scene = SCNScene(), camera = SCNNode(), plane = SCNNode(geometry: SCNPlane(width: 4, height: 4)), m = SCNMaterial()
+        m.lightingModel = .constant; m.diffuse.contents = UIColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1)
+        plane.geometry?.materials = [m]
+        camera.camera = SCNCamera(); camera.position = SCNVector3(0, 0, 2)
+        scene.rootNode.addChildNode(plane); scene.rootNode.addChildNode(camera)
+        let probe = SCNRenderer(device: gpu.device, options: nil)
+        probe.scene = scene; probe.pointOfView = camera
+        let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: n, height: n, mipmapped: false)
+        t.usage = [.renderTarget, .shaderRead]; t.storageMode = .private
+        guard let out = gpu.device.makeTexture(descriptor: t), let bytes = gpu.device.makeBuffer(length: n * n * 8, options: .storageModeShared),
+              let cb = gpu.queue.makeCommandBuffer() else { return false }
+        let d = MTLRenderPassDescriptor()
+        d.colorAttachments[0].texture = out; d.colorAttachments[0].loadAction = .clear; d.colorAttachments[0].storeAction = .store
+        probe.render(atTime: 0, viewport: CGRect(x: 0, y: 0, width: n, height: n), commandBuffer: cb, passDescriptor: d)
+        guard let blit = cb.makeBlitCommandEncoder() else { return false }
+        blit.copy(from: out, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: n, height: n, depth: 1), to: bytes, destinationOffset: 0, destinationBytesPerRow: n * 8, destinationBytesPerImage: n * n * 8)
+        blit.endEncoding(); cb.commit(); cb.waitUntilCompleted()
+        let middle = Float(bytes.contents().assumingMemoryBound(to: Float16.self)[(n / 2 * n + n / 2) * 4])
+        return middle > 0.1 && middle < 0.35
+    }()
+
     func purge() { stages.removeAll(); order.removeAll(); renderer.scene = nil }
     func forget(_ id: UUID) { stages[id.uuidString] = nil }
 
@@ -67,7 +91,7 @@ final class ObjectRenderer {
             g.alignmentMode = (t.alignment == .left ? CATextLayerAlignmentMode.left : t.alignment == .right ? .right : .center).rawValue
             func material(_ c: RGBA) -> SCNMaterial {
                 let m = SCNMaterial()
-                m.lightingModel = .physicallyBased; m.diffuse.contents = UIColor(c); m.roughness.contents = 0.35; m.metalness.contents = 0.1
+                m.lightingModel = .physicallyBased; m.diffuse.contents = UIColor(c); m.roughness.contents = 0.35; m.metalness.contents = 0
                 return m
             }
             let side = t.strokeWidth > 0 ? t.strokeColor : RGBA(t.color.r * 0.55, t.color.g * 0.55, t.color.b * 0.55)
@@ -119,7 +143,7 @@ final class ObjectRenderer {
                 if let p = l.position {
                     // Lights are given in the layer's own pixels, away from the viewer being positive.
                     add(.directional, l.color, 950 * l.intensity, at: SCNVector3(p.x - Double(full.width) / 2, Double(full.height) / 2 - p.y, -p.z))
-                } else { add(.ambient, l.color, 900 * l.intensity) }
+                } else { add(.ambient, l.color, 1000 * l.intensity) }
             }
         }
         let d = MTLRenderPassDescriptor()

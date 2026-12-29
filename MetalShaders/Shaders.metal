@@ -160,6 +160,19 @@ kernel void resample(texture2d<float, access::sample> src [[texture(0)]], textur
     dst.write(c * 0.25, gid);
 }
 
+// SceneKit's picture to the working format: averaged, and gamma-encoded when SceneKit drew linear light.
+kernel void object_resolve(texture2d<float, access::sample> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]], constant float &linear [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    BOUNDS
+    float2 o = 0.25 / float2(dst.get_width(), dst.get_height());
+    float4 c = (src.sample(linClamp, uv + o) + src.sample(linClamp, uv - o) + src.sample(linClamp, uv + float2(o.x, -o.y)) + src.sample(linClamp, uv + float2(-o.x, o.y))) * 0.25;
+    float a = saturate(c.a);
+    if (linear > 0.5 && a > 1e-4) {
+        float3 v = saturate(c.rgb / a);
+        c.rgb = select(1.055 * pow(v, 1 / 2.4) - 0.055, v * 12.92, v < 0.0031308) * a;
+    }
+    dst.write(float4(min(c.rgb, a), a), gid);
+}
+
 // 8-bit output with a little ordered noise to hide banding.
 kernel void finish(texture2d<float, access::read> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]], uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;

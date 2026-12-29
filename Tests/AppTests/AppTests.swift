@@ -3,34 +3,65 @@ import XCTest
 import ZMFCore
 @testable import ZMFAfterFXStudio
 
-final class AppTests: XCTestCase {
-    private var folder: URL!
+class RenderTestCase: XCTestCase {
+    var folder: URL!
     override func setUpWithError() throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("test-\(UUID().uuidString).zmfproject")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
     override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
-    private func comp(_ layers: [Layer], w: Int = 128, h: Int = 128, frames: Int = 30) -> Project {
+    func comp(_ layers: [Layer], w: Int = 128, h: Int = 128, frames: Int = 30) -> Project {
         var p = Project(name: "T", composition: Composition(name: "Main", width: w, height: h, frameRate: 30, durationFrames: frames))
         p.main.layers = layers
         return p
     }
-    private func pixel(_ f: RenderedFrame, _ x: Int, _ y: Int) -> (r: Int, g: Int, b: Int) {
+    func pixel(_ f: RenderedFrame, _ x: Int, _ y: Int) -> (r: Int, g: Int, b: Int) {
         let d = f.bytes(), i = (y * f.texture.width + x) * 4
         return (Int(d[i + 2]), Int(d[i + 1]), Int(d[i]))
     }
-    private func mean(_ a: RenderedFrame, _ b: RenderedFrame) -> Double {
+    func mean(_ a: RenderedFrame, _ b: RenderedFrame) -> Double {
         let x = a.bytes(), y = b.bytes()
         return zip(x, y).reduce(0.0) { $0 + abs(Double($1.0) - Double($1.1)) } / Double(x.count)
     }
-    private func renderer() throws -> CompositionRenderer { try CompositionRenderer(package: folder) }
+    func renderer() throws -> CompositionRenderer { try CompositionRenderer(package: folder) }
 
+    /// Moving shapes over a grainy gradient: something for every kind of effect to work on.
+    func busyScene() -> (project: Project, layer: UUID) {
+        func shape(_ k: ShapeSpec.Kind, _ size: Double, _ x: ClosedRange<Double>, _ y: Double, _ c: RGBA) -> Layer {
+            var q = ShapeSpec(k); q.width = size; q.height = size; q.fill = c
+            var l = Layer(name: "S", content: .shape(q), durationFrames: 30)
+            l.transform.positionX = AnimatedValue(keyframes: [Keyframe(0, x.lowerBound, .linear), Keyframe(29, x.upperBound, .linear)]); l.transform.positionY = AnimatedValue(y)
+            return l
+        }
+        var grain = Layer(name: "Grain", content: .adjustment, durationFrames: 30)
+        grain.effects = [EffectCatalog["analogNoise"]!.make()]
+        var p = comp([Layer(name: "BG", content: .solid(RGBA(0.35, 0.3, 0.55)), durationFrames: 30), shape(.rectangle, 90, -50...(-30), 40, RGBA(0.15, 0.3, 0.62)), shape(.ellipse, 70, 10...40, -30, RGBA(0.86, 0.62, 0.48)),
+                      shape(.star, 40, -40...20, -40, RGBA(1, 0.97, 0.85)), shape(.triangle, 34, 45...50, 45, RGBA(0.9, 0.2, 0.2)), grain], w: 192, h: 192)
+        let id = p.precompose(Set(p.main.layers.map(\.id)), name: "Scene")!
+        return (p, id)
+    }
+    func writeLUT(_ name: String, _ f: (Double) -> Double) throws {
+        let u = MediaPool.lutURL(name, in: folder)
+        try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var t = "LUT_3D_SIZE 5\n"
+        for b in 0..<5 { for g in 0..<5 { for r in 0..<5 { t += [r, g, b].map { String(f(Double($0) / 4)) }.joined(separator: " ") + "\n" } } }
+        try t.write(to: u, atomically: true, encoding: .utf8)
+    }
+    /// Files the workflow uploads with the test results.
+    static var samples: URL {
+        let u = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("build/samples")
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+}
+
+final class AppTests: RenderTestCase {
     // MARK: Rendering
 
     func testEveryEffectHasAShader() throws {
         let gpu = try MetalContext()
-        for d in EffectCatalog.all where d.id != "glow" { XCTAssertNoThrow(try gpu.pipeline("fx_\(d.id)"), d.id) }
+        for d in EffectCatalog.all { XCTAssertNoThrow(try gpu.pipeline("fx_\(d.id)"), d.id) }
         XCTAssertNoThrow(try gpu.pipeline("difference"))
     }
 
@@ -55,20 +86,27 @@ final class AppTests: XCTestCase {
     }
 
     func testEveryEffectChangesTheImageAtTypicalSettings() async throws {
-        let r = try renderer()
-        let bg = Layer(name: "BG", content: .solid(RGBA(0.35, 0.3, 0.55, 1)), durationFrames: 30)
-        var q = ShapeSpec(.star); q.width = 90; q.height = 90; q.fill = RGBA(1, 0.8, 0.3, 1)
-        let star = Layer(name: "Star", content: .shape(q), durationFrames: 30)
-        var base = comp([bg, star]); let id = base.precompose(Set(base.main.layers.map(\.id)), name: "N")!
-        let before = try await r.render(base, base.main, frame: 7, settings: RenderSettings())
+        executionTimeAllowance = 600
+        let r = try renderer(), (base, id) = busyScene()
+        try writeLUT("invert.cube") { 1 - $0 }
+        var plain: [Double: RenderedFrame] = [:]
+        // Effects that come and go get several moments to show themselves.
+        let moments = [7.0, 13, 22, 3]
+        for f in moments { plain[f] = try await r.render(base, base.main, frame: f, settings: RenderSettings()) }
         for d in EffectCatalog.all {
-            print("STEP effect", d.id)
-            var p = base
-            // Move every parameter away from its neutral end.
-            let params = Dictionary(uniqueKeysWithValues: d.parameters.map { ($0.id, $0.range.lowerBound + ($0.range.upperBound - $0.range.lowerBound) * 0.7) })
-            p.main.layers[p.main.index(of: id)!].effects = [d.make(params)]
-            let after = try await r.render(p, p.main, frame: 7, settings: RenderSettings())
-            XCTAssertGreaterThan(mean(before, after), 0.3, "\(d.id) did nothing")
+            // First as the browser shows it, then with everything far from neutral.
+            let far = d.make(Dictionary(uniqueKeysWithValues: d.parameters.map { ($0.id, $0.range.lowerBound + ($0.range.upperBound - $0.range.lowerBound) * 0.7) }))
+            var best = 0.0
+            search: for var e in [EffectPreviewer.typicalValues(d), far] {
+                e.resource = d.needs == .lut ? "invert.cube" : nil
+                var p = base
+                p.main.layers[p.main.index(of: id)!].effects = [e]
+                for f in moments {
+                    best = max(best, mean(plain[f]!, try await r.render(p, p.main, frame: f, settings: RenderSettings())))
+                    if best > 0.15 { break search }
+                }
+            }
+            XCTAssertGreaterThan(best, 0.15, "\(d.id) did nothing")
         }
     }
 

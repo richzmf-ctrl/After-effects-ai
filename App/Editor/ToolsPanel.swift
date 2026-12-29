@@ -101,7 +101,7 @@ struct ScenePanel: View {
                     AddTile("3D text", "textformat.size.larger") { text = ""; writing = true }
                 }
                 MediaImportButtons(types: [.threeDContent, .usdz], photos: false, onError: { session.error = $0 }) { session.importFiles($0, addToTimeline: true) }
-                Text("Models: USDZ, USD, OBJ, DAE and SCN.").font(.caption).foregroundStyle(.secondary)
+                Text("Models: USDZ, USD, OBJ, STL, PLY and Alembic.").font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("Make layers 3D") { make3D() }.accessibilityIdentifier("make3D")
                     Button("Spread in depth") { spread() }

@@ -33,13 +33,17 @@ import ZMFCore
     }()
 
     /// Values that show the effect clearly when its defaults are neutral.
-    static func typical(_ d: EffectDescriptor) -> Effect {
+    nonisolated static func typicalValues(_ d: EffectDescriptor) -> Effect {
         var e = d.make()
         for s in d.parameters where s.defaultValue == s.range.lowerBound || (s.defaultValue == 0 && s.range.lowerBound < 0) {
             guard ["amount", "intensity", "progress", "length", "radius", "amplitude", "angle", "strength", "exposure", "saturation", "temperature"].contains(s.id) else { continue }
             e.parameters[s.id] = AnimatedValue(s.range.lowerBound + (s.range.upperBound - s.range.lowerBound) * (d.isTransition ? 0.45 : 0.6))
         }
-        // Distances are chosen for full-size footage; the sample is tiny.
+        return e
+    }
+    /// The same with distances for the tiny sample; the defaults are chosen for full-size footage.
+    static func typical(_ d: EffectDescriptor) -> Effect {
+        var e = typicalValues(d)
         for s in d.parameters where s.isLength { if let v = e.parameters[s.id] { e.parameters[s.id] = AnimatedValue(v.value(at: 0) * 0.35) } }
         return e
     }

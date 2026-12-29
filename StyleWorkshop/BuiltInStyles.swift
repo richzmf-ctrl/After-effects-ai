@@ -36,7 +36,7 @@ extension EditStyle {
 
     public static let builtIn: [EditStyle] = coreStyles + exclusiveStyles
 
-    static let coreStyles: [EditStyle] = [
+    public static let coreStyles: [EditStyle] = [
         style("Molly-inspired", core, "Reverse zooms, ripples and warps that land on the beat, with smooth velocity.", [0.9, 0.6, 1.2, 0.6], [.reverseZoom: 0.4, .warpZoom: 0.3, .ripple: 0.2, .cut: 0.1]) {
             $0.speedProfiles = speeds("Rush then linger, early, strong", "Hold the moment, middle, strong", "Both ends, middle, strong"); $0.motions = [zoom(1.35, 1, .exponentialOut), zoom(1, 1.18), zoom(1.25, 1.02, .exponentialOut)]
             $0.beatHits = [BeatHit(.zoom, 0.9), BeatHit(.shake, 0.9, every: 2), BeatHit(.ripple, 0.6, every: 4, decay: 0.6)]
@@ -79,7 +79,7 @@ extension EditStyle {
         },
     ]
 
-    static let exclusiveStyles: [EditStyle] = [
+    public static let exclusiveStyles: [EditStyle] = [
         style("Cinematic Character", exclusive, "Slow, weighty portraits with film colour and bars.", [2.4, 1.6, 2.8], [.crossfade: 0.3, .dipToBlack: 0.15, .cut: 0.55], length: 0.6) {
             $0.averageSpeed = 0.6; $0.motions = [zoom(1, 1.12), zoom(1.12, 1)]; $0.framing = Framing(zoomsToSubject: true); $0.interpolation = .opticalFlow; $0.shutterAngle = 180; $0.letterbox = 0.09
             $0.look = color("Blockbuster") + [fx("halation"), grain]; $0.overlays = [Overlay("Dust", 0.5)]; $0.edges = [corners]; $0.beatHits = [BeatHit(.zoom, 0.4, every: 4, decay: 0.6)]; $0.fadeIn = 0.8; $0.fadeOut = 1.5

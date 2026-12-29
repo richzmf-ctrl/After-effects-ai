@@ -112,7 +112,7 @@ struct CanvasView: View {
             guard start == nil else { return }
             guard let l = session.selected, !l.isLocked, l.content != .adjustment else {
                 // Nothing selected: the drag moves the view when zoomed in.
-                if zoom > 1 { if dragFrom == nil { dragFrom = (pan.width, pan.height) }; pan = CGSize(width: dragFrom!.x + g.translation.width * zoom, height: dragFrom!.y + g.translation.height * zoom) }
+                if zoom > 1 { if dragFrom == nil { dragFrom = (Double(pan.width), Double(pan.height)) }; pan = CGSize(width: dragFrom!.x + g.translation.width * zoom, height: dragFrom!.y + g.translation.height * zoom) }
                 return
             }
             let t = Double(session.playhead - l.startFrame)

@@ -1,70 +1,114 @@
 # Feature status, version 0.1.0
 
-- **Implemented and tested**: covered by automated tests that pass on Linux or in the iPhone simulator.
-- **Implemented but not device-tested**: written and compiled; no automated test covers it, or it needs real hardware.
-- **Experimental**: works, but accuracy or availability varies.
-- **Planned**: not in the app, or shown there as unavailable.
-- **Blocked**: cannot be finished without something outside this repository.
+**Nothing here has been run on a physical iPhone or iPad.** Tests run on Linux and in the iPhone 16 Pro simulator on GitHub.
 
-Nothing has been run on a physical iPhone or iPad yet. Analysis accuracy was tested on generated videos with known answers, not on a collection of real fan edits.
-
-## Implemented and tested
-
-| Feature | Checked by |
+| Status | Meaning |
 | --- | --- |
-| Project create, save, reopen, migration, missing-media detection | Engine and session tests |
-| Undo and redo; a drag is one step | Engine and session tests |
-| Split, trim, move, ripple delete, duplicate, reorder, parent, nest, snap | Engine tests |
-| Keyframes, Bezier, hold and overshoot curves, curve fitting, velocity presets | Engine tests |
-| Transitions: crossfade, flash, dip to black, zoom, whip, spin, glitch | Engine tests |
-| Cut detection, zoom and pan estimation, tempo and beats | Engine tests, and from encoded video in the simulator |
-| Automatic clip matching and 1:1 reconstruction into editable layers | Engine and simulator tests |
-| Measured match score | Engine and simulator tests |
-| Metal compositor: placement, opacity, mattes, multiply blend, motion blur | Pixel tests |
-| All 27 built-in effects render and change the image | Pixel tests. Looks were not compared with any reference design |
-| 1080p export: H.264 MP4 with sound. The file was read back and had the right size, length, cuts and tempo | Simulator test |
-| HEVC, HEVC with alpha and PNG sequence export write files | Simulator test. Picture content was not checked |
-| Exact-frame decoding when scrubbing in any order | Simulator test |
-| Reference workflow screens, steps 1 to 7 | UI test |
-| Create a project, add a shape and an effect, set a keyframe, export to a finished MP4 | UI test |
-| Style files, style planning from a description, hybrid styles | Engine tests |
-| Assistant commands (built-in parser) | Engine tests |
-| Audio mixing, fades, ducking, voice clean-up | Engine tests |
-| Signing script | Self-test with a throwaway certificate |
+| Tested | An automated test checks that it works |
+| Not device-tested | Written and compiled, but no test covers it or it needs real hardware |
+| Experimental | Works, with results that vary |
+| Partial | Some of what was asked for is missing; the row says what |
+| Not implemented | Not in the app |
 
-## Implemented but not device-tested
+## Editing and compositing
 
-- Voiceover recording (needs a microphone)
-- Import from Photos and Files, download from a link, saving to Photos, sharing
-- Live playback speed and audio sync, thermal and Low Power behaviour
-- Exporting while the app is in the background: iOS allows only a short time
-- 4K, 60 and 120 fps, HDR sources (converted to SDR), ProRes, WAV and M4A export
-- Timeline gestures, graph handles, masks, colour panel, asset relinking, compositions
-- iPad layout. The landscape iPhone layout was only looked at once, and its side panel is cramped
-- Haptics
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Projects: create, save, reopen, older versions, damaged files | Tested | |
+| Undo and redo, history list, autosave, backups | Tested | At most one backup every five minutes. Restoring is not covered by a test |
+| Crash recovery | Partial | The last autosave opens again. There is no separate recovery screen |
+| Layers: video, image, audio, text, shape, solid, null, adjustment, nested composition, particles, camera, light, 3D model | Tested | |
+| Split, trim, move, ripple delete, duplicate, reorder, parent, nest, snap, lock | Tested | Dragging in the timeline is not device-tested |
+| Solo, shy, labels, align, relink, proxies | Not device-tested | Making and reading proxies is tested |
+| 23 blend modes | Tested | 17 against their formulas, the rest only for a result |
+| Track mattes, masks (rectangle, ellipse, drawn; add, subtract, intersect; feather) | Tested | |
+| Keyframes: linear, Bezier, hold, elastic, bounce, exponential; copy, reverse, stretch, velocity | Tested | |
+| Graph editor, saved curves, multi-select | Not device-tested | The maths behind it is tested |
+| Motion paths | Partial | Editable paths and SVG import. No Bezier handles on the path itself; X and Y have separate curves |
+| Expressions | Partial | A safe subset: arithmetic, `wiggle`, `loopIn`, `loopOut`, `ease`, `linear`, `clamp`, `random`, `noise`, `Math`, `time`, `value`, audio levels and other layers' properties. Not JavaScript, and not compatible with every After Effects expression |
+| 3D layers, cameras, camera moves, lights, depth of field | Tested | Depth of field blurs whole layers |
+| Cast shadows between layers | Not implemented | The drop shadow effect works |
+| Extruded text, model import (USDZ, USD, OBJ, STL, PLY, Alembic) | Partial | Drawn with SceneKit as a layer of its own, so models don't cut through other layers. Only OBJ is tested |
+| Text: fonts, stroke, spacing, 120 presets, animation by letter, word or line | Tested | A few animations are checked in pixels |
+| Particles: 10 presets, gravity, wind, turbulence, trails | Tested | |
+| Panels: collapsible, resizable, landscape layout, keyboard shortcuts | Partial | Panels can be shown, hidden and resized, but not freely rearranged |
 
-## Experimental
+## Effects
 
-- **MotionFlow** optical-flow slow motion. Unavailable in the simulator, where the app falls back to frame blending, so it has never been seen working.
-- Speed-ramp and effect detection. Shown with confidence values.
-- On-screen text detection.
-- Rewording commands with Apple's on-device model (iOS 26 with Apple Intelligence).
+| Feature | Status | Notes |
+| --- | --- | --- |
+| 113 effects in 12 suites | Tested | Each one has to change a moving test picture on the GPU. Whether it looks good was not measured |
+| 37 transitions, 387 transition presets | Tested | Engine tests for every kind; pictures for some |
+| Velocity, shake and colour presets | Tested | 117, 126 and 126. **These are variations of 13, 14 and 42 recipes** |
+| Optical-flow slow motion, vector motion blur | Experimental | Uses Apple's flow on a device and the app's own in the simulator. Fast or overlapping movement can tear |
+| `.cube` LUTs | Tested | 3D tables only |
+| ZMF Enhance: upscale 2×, denoise, sharpen, deblock | Tested | Conventional image processing, **not AI** |
+| Face restoration, AI upscaling, depth from a picture | Not implemented | Needs a licensed local model |
 
-## Known limits
+Targets from the brief not reached: 500 effects (113), 1000 transition presets (387), 250 velocity, shake and colour presets each. [Every effect with its settings](Documentation/REGISTRY.md).
 
-- Glow and blur on videos and images stop at the edge of the picture. Text and shapes have room to spread.
+## Automatic editing
 
-## Planned
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Auto editor: 9 core and 21 exclusive styles | Tested | Every style builds an edit that renders. Styles follow the brief's descriptions; they were not compared with anyone's templates |
+| Controls: intensity, shake, glow, velocity, transitions, beats, blur, colour, length, aspect, seed, subject, quality | Tested | |
+| Beats, tempo, drops | Tested | On generated music at 90 to 174 BPM, not on commercial songs |
+| ZMF EditDNA: cuts, transitions, zoom, pan, shake, speed, colour, some effects, text, beats | Experimental | Accurate on generated videos. Real edits with heavy effects will be read less well |
+| EditDNA rebuild, side-by-side comparison, match score, `.zmfdna` file | Tested | The score comes from analysing the rebuilt video |
+| Style Workshop, `.zmfstyle` | Tested | The editor screens are not device-tested |
+| Assistant | Partial | A fixed command parser. It refuses what it doesn't understand. **It is not a language model.** On iOS 26 with Apple Intelligence, Apple's on-device model can reword a request into a known command |
+| Follow face or subject, attach a layer to one | Not device-tested | The keyframe part is tested; detection uses Apple's Vision |
+| Stabiliser, remove silence | Tested | |
+| Captions, person cut-out | Not device-tested | On-device speech and segmentation |
+| Green screen | Tested | The chroma key effect |
+| Planar and multi-point tracking, rotoscoping, content removal | Not implemented | |
 
-| Feature | Version |
-| --- | --- |
-| Downloadable Core ML models, morphing, energy strokes | 0.2.0 |
-| Object and planar tracking, subject masking, depth, AI upscaling | 0.3.0 |
-| 3D workspace, cameras, lights, particles | 0.4.0 |
-| Captions, speech-to-text, text-to-speech, voice section tools | 0.5.0 |
+## Audio
 
-## Blocked
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Mixing, trimming, volume keyframes, fades, ducking | Tested | |
+| Equaliser, bass, reverb, pitch, compressor, gate, voice clean-up | Tested | Noise reduction is a rumble filter and gate, not spectral |
+| Speed changes | Tested | Pitch changes with speed |
+| Audio-reactive effects | Tested | Through the `audio` and `bass` expressions |
+| Voiceover recording | Not device-tested | Needs a microphone |
+| Vocal separation | Not implemented | Needs a licensed local model |
 
-- **Signed IPA.** Needs your Apple certificate and provisioning profile. The workflow is ready: see [docs/SIGNING.md](docs/SIGNING.md).
-- **Device testing.** Needs a signed build on a physical iPhone.
-- **Recovering original project settings** from a flattened video is not possible. The app estimates settings that reproduce what is visible.
+## Files, export and storage
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Import MP4, MOV, H.264, HEVC, PNG, JPEG, HEIC, WAV, MP3, AAC | Tested | H.264 MOV, PNG and WAV are tested; iOS decodes the others |
+| Animated GIF | Tested | Converted to a clip. Transparent areas become black |
+| Export 480p to 4K at 24 to 60 fps: H.264, HEVC, HEVC with alpha, ProRes, PNG frames, WAV, M4A | Tested | Small files are written and read back. 4K, 60 fps and ProRes are not device-tested |
+| Render queue, progress, cancelling, Photos, Files, sharing | Not device-tested | |
+| Long exports | Partial | iOS allows only a short time in the background. **An interrupted export starts again from the beginning** |
+| HDR video | Partial | Converted to SDR |
+| JSON animation, keyframe CSV, SVG paths, presets, styles, project packages | Tested | [Formats and limits](Documentation/EXCHANGE.md) |
+| After Effects `.aep` and `.ffx` | Not implemented | No claim of support |
+| Preview at 1/8 to full, four performance modes, heat and Low Power response, memory warnings | Not device-tested | Real-time playback speed has not been measured |
+
+## GitHub
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Unsigned IPA: build, validation, checksum, artifact | Tested | Runs on every push |
+| Installing the IPA with a sideloading tool | Not device-tested | Needs an iPhone and your Apple ID |
+| Signed IPA workflow | Partial | The script is tested with a throwaway certificate. A real one needs your secrets |
+| Release on a version tag | Not device-tested | No tag has been pushed yet |
+| Claude workflow | Not device-tested | Needs a secret and the file on `main` |
+
+## Compared with commercial software
+
+- **After Effects:** no plug-ins, script engine, paint, rotobrush, shape-layer operators, 16-bit or linear-light colour management, planar tracking or project import. Expressions are a subset.
+- **Commercial effect suites:** ZMF suites are independent and smaller. They have different settings and will not match those products' results.
+- **Kayxe and similar styles:** style names and descriptions came from the brief. Nothing was copied, and results will differ.
+- **Reference edits:** a finished video doesn't contain its project. EditDNA estimates settings that look similar; it can't recover hidden layers, exact values or plug-ins.
+
+## Next
+
+1. Test on a real iPhone 16 Pro: playback speed, heat, memory, gestures, microphone, Photos.
+2. Resumable exports, shadows between 3D layers, Bezier motion paths.
+3. More effects and transitions towards the targets.
+4. A licensed Core ML model for upscaling or vocal separation, if one fits in memory.

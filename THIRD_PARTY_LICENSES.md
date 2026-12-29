@@ -8,4 +8,4 @@ Build-time only, not distributed with the app:
 | --- | --- | --- |
 | XcodeGen 2.44.1 | MIT | Generating the Xcode project |
 
-Effects, transitions and curves are independent implementations. Product names of other companies are not used.
+Effects, transitions and curves are independent implementations. The build uses GitHub's `actions/checkout`, `actions/upload-artifact` and `actions/download-artifact` (MIT) and, on request, `anthropics/claude-code-action` (MIT); none of them end up in the app.

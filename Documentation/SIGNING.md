@@ -25,7 +25,7 @@ You need the `com.zmfstudios.afterfx` identifier registered to your team, a cert
 
 ## Signed IPA from GitHub Actions
 
-The **Signed IPA** workflow builds the app, signs it with your certificate and uploads the IPA. It needs three repository secrets (Settings > Secrets and variables > Actions > New repository secret). Never commit these files or paste them into a chat.
+The **Signed IPA (optional)** workflow builds the app, signs it with your certificate and uploads the IPA. It needs three repository secrets (Settings > Secrets and variables > Actions > New repository secret). Never commit these files or paste them into a chat.
 
 | Secret | Value |
 | --- | --- |
@@ -41,8 +41,8 @@ The **Signed IPA** workflow builds the app, signs it with your certificate and u
    ```
 2. **Profile.** At developer.apple.com > Profiles, create an iOS App Development or Ad Hoc profile for `com.zmfstudios.afterfx` with that certificate and your iPhone's UDID registered.
 3. **Base64.** macOS: `base64 -i cert.p12 | pbcopy`. Linux: `base64 -w0 cert.p12`. Do the same for the profile.
-4. **Run it.** Actions > Signed IPA > Run workflow (shown once the workflow is on the default branch), or `git tag signed-1 && git push origin signed-1`.
-5. Download `ZMFAfterFXStudio-signed-ipa` from the run, unzip it, and install with Apple Configurator or Xcode > Devices and Simulators.
+4. **Run it.** Actions > Signed IPA (optional) > Run workflow (shown once the workflow is on the default branch), or `git tag signed-1 && git push origin signed-1`.
+5. Download `ZMF-AfterFX-Studio-signed-ipa` from the run, unzip it, and install with Apple Configurator or Xcode > Devices and Simulators.
 
 The profile page needs the paid Apple Developer Program. If a profile is for a different exact bundle ID, the app is signed with that ID.
 
@@ -50,4 +50,4 @@ While the repository is public, anyone signed in to GitHub can download the arti
 
 ## The unsigned IPA from CI
 
-Each CI run uploads `UNSIGNED-ipa-needs-signing`. It is a real device build, but iOS refuses to install it until it is signed with your certificate and provisioning profile.
+Each build uploads `ZMF-AfterFX-Studio-unsigned-ipa`. It is a real device build, but iOS refuses to install it until it is signed. [INSTALL.md](INSTALL.md) shows how to do that with a free Apple ID.

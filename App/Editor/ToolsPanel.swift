@@ -35,6 +35,7 @@ struct ToolsPanel: View {
                         }.buttonStyle(.plain).accessibilityIdentifier("tool-\(t.task.rawValue)")
                     }
                 }
+                attach
                 if let n = session.notice { Text(n).font(.footnote).foregroundStyle(Theme.key) }
                 preview; history; backups
             }.padding(12)
@@ -42,6 +43,19 @@ struct ToolsPanel: View {
         .confirmationDialog("Go back to this backup?", isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } }), titleVisibility: .visible, presenting: restoring) { u in
             Button("Restore") { session.restoreBackup(u) }
         } message: { _ in Text("You can undo this.") }
+    }
+
+    private var attach: some View {
+        let clips = session.comp.layers.reversed().filter { if case .video = $0.content { true } else { false } }
+        return Menu {
+            if clips.isEmpty { Text("Add a video clip first") }
+            ForEach(clips) { l in
+                Menu(l.name) {
+                    Button("Face") { session.attachSelection(to: l, face: true) }
+                    Button("Subject") { session.attachSelection(to: l, face: false) }
+                }
+            }
+        } label: { Label("Attach layer to a moving face or subject", systemImage: "scope").frame(maxWidth: .infinity) }.buttonStyle(.bordered).accessibilityIdentifier("attachTrack")
     }
 
     private var preview: some View {

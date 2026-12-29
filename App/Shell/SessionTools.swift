@@ -59,6 +59,37 @@ extension ProjectSession {
         }
     }
 
+    /// Makes the selected layers move with a face or subject in `clip`, keeping their distance from it.
+    /// Without a selection, a null object carries the movement and other layers can be parented to it.
+    func attachSelection(to clip: Layer, face: Bool) {
+        run("Starting") { [self] in
+            guard let s = source(clip) else { return }
+            let r = report(), name = "Following the \(face ? "face" : "subject") in \(clip.name)", now = playhead
+            activity = .init(stage: name, fraction: 0)
+            let seen = try await Self.cancellable { try await ClipAnalysis.subject(s.url, from: s.from, to: s.to, face: face) { r(.init(stage: name, fraction: $0)) } }
+            let riders = comp.layers.filter { l in
+                if case .audio = l.content { return false }
+                return selection.contains(l.id) && l.id != clip.id && !l.isLocked && l.parentID == nil
+            }
+            var made: UUID?
+            editComp("Attach to \(face ? "face" : "subject")") { c in
+                if riders.isEmpty {
+                    var l = Layer(name: "Track: \(clip.name)", content: .null, startFrame: clip.startFrame, durationFrames: clip.durationFrames)
+                    if ClipTools.attach(seen, to: &l, clip: clip, asset: s.asset, project: project, comp: c) { c.layers.append(l); made = l.id }
+                }
+                for l in riders {
+                    guard let i = c.index(of: l.id) else { continue }
+                    let f = Double(min(max(now, l.startFrame, clip.startFrame), l.endFrame - 1, clip.endFrame - 1) - l.startFrame), x = l.transform.positionX.value(at: f), y = l.transform.positionY.value(at: f)
+                    var probe = l
+                    guard ClipTools.attach(seen, to: &probe, clip: clip, asset: s.asset, project: project, comp: c) else { continue }
+                    _ = ClipTools.attach(seen, to: &c.layers[i], clip: clip, asset: s.asset, project: project, comp: c, offsetX: x - probe.transform.positionX.value(at: f), offsetY: y - probe.transform.positionY.value(at: f))
+                }
+            }
+            if let made { selection = [made] }
+            notice = riders.isEmpty ? "“Track: \(clip.name)” follows the \(face ? "face" : "subject"). Parent other layers to it." : "\(riders.count == 1 ? riders[0].name : "\(riders.count) layers") now follow\(riders.count == 1 ? "s" : "") the \(face ? "face" : "subject")."
+        }
+    }
+
     func measure(_ task: AssistantTask, _ target: ClipTarget) async throws -> String {
         let owns = activity == nil
         defer { if owns { activity = nil } }

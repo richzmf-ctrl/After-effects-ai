@@ -1,4 +1,6 @@
 import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 import ZMFCore
 @testable import ZMFAfterFXStudio
@@ -189,6 +191,24 @@ final class RenderTests: RenderTestCase {
         let kept = ProjectStore.backups(folder)
         XCTAssertEqual(kept.count, 1, "at most one every five minutes")
         XCTAssertEqual(try ProjectArchive.decode(Data(contentsOf: kept[0].url)).main, p.main)
+    }
+
+    func testAnimatedGIFBecomesAClip() async throws {
+        let u = folder.appendingPathComponent("a.gif"), n = 4
+        let d = try XCTUnwrap(CGImageDestinationCreateWithURL(u as CFURL, UTType.gif.identifier as CFString, n, nil))
+        for i in 0..<n {
+            let c = CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.setFillColor(gray: Double(i) / 3, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+            CGImageDestinationAddImage(d, c.makeImage()!, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFUnclampedDelayTime: 0.2, kCGImagePropertyGIFDelayTime: 0.2]] as CFDictionary)
+        }
+        XCTAssertTrue(CGImageDestinationFinalize(d))
+        let a = try await ProjectStore.importMedia(u, into: folder)
+        XCTAssertEqual(a.kind, .video); XCTAssertEqual(a.duration, 0.8, accuracy: 0.03)
+        let r = try await VideoFrameReader(url: ProjectArchive.mediaURL(a, in: folder), maxSide: 64)
+        for i in 0..<n {
+            let f = try XCTUnwrap(AnalysisService.analysisFrame(try XCTUnwrap(try r.frame(r.index(at: Double(i) * 0.2 + 0.1)))))
+            XCTAssertEqual(Double(f.rgba[0]), Double(i) * 85, accuracy: 10, "frame \(i)")
+        }
     }
 
     // MARK: Auto editor

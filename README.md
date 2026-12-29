@@ -1,49 +1,56 @@
-# ZMF Motion Studio AI
+# ZMF AfterFX Studio, Mobile Edition
 
-A native iPhone and iPad motion editor. Its main job is to take a finished edit you like, measure how it was made, and rebuild it as an editable timeline using your own footage.
+A native motion-graphics and video editor for iPhone and iPad by ZMF Studios. Version 0.1.0, "The Ultimate Editing Update".
 
-Version 0.1.0 · iOS/iPadOS 17 or later · Swift, SwiftUI, Metal, AVFoundation, Vision · no third-party code, accounts, cloud or watermark.
+It has a layer compositor with keyframes, graphs, expressions, 3D and 113 GPU effects, an auto editor that cuts your clips to music in 30 styles, and **ZMF EditDNA**, which measures a finished edit and rebuilds it as an editable timeline with your own footage. Everything runs on the device: no account, cloud, credits, ads or watermark.
 
-What works, what is unproven and what is missing is listed in [FEATURE_STATUS.md](FEATURE_STATUS.md).
+- iOS and iPadOS 18 or later, ARM64. Designed first for iPhone 16 Pro.
+- Swift, SwiftUI, Metal, AVFoundation, Vision, SceneKit. No third-party code in the app.
+- [What works, what is unproven and what is missing](FEATURE_STATUS.md). Nothing has been run on a physical iPhone yet.
 
-## How recreating an edit works
+## Get the app
 
-1. Import a reference video from Photos, Files or a direct https link.
-2. **Analyze.** Every frame is read on the device: cuts, transitions, camera movement, speed ramps, colour, some effects, on-screen text, tempo, beats and drops.
-3. Review the blueprint, including confidence values and what cannot be recovered.
-4. Import your footage.
-5. **Match** clips to shots automatically, or pick them yourself.
-6. **Build.** The result is ordinary layers, keyframes, curves and effects.
-7. **Compare** side by side or as a difference map, and measure the match. The score comes from rendering your edit and running the same analyser on it.
+GitHub Actions builds an **unsigned** IPA on every push. iOS refuses unsigned apps, so you sign it with your own Apple ID in AltStore Classic, SideStore or Sideloadly. Step by step: [Documentation/INSTALL.md](Documentation/INSTALL.md).
 
-A flattened video does not contain its original project. The app estimates settings that reproduce what is visible; it does not claim to recover the originals.
+## Build it yourself
 
-## Build
-
-You need a Mac with Xcode 26 (the project also targets iOS 17).
+You need a Mac with Xcode 26.
 
 ```sh
 ./Scripts/bootstrap.sh       # generates ZMFAfterFXStudio.xcodeproj with XcodeGen
 open ZMFAfterFXStudio.xcodeproj
 ```
 
-| Script | Does |
+| Command | Does |
 | --- | --- |
-| `Scripts/build.sh` | Builds the app and tests for the simulator |
-| `Scripts/test.sh core` | Engine tests. Also runs on Linux: `swift test --package-path Packages/ZMFCore` |
-| `Scripts/test.sh unit` / `ui` | Rendering, media, export and session tests / UI tests |
-| `Scripts/archive.sh` | Signed archive |
-| `Scripts/export-ipa.sh` | Signed IPA from the archive |
-| `Scripts/sign-ipa.sh` | Signs a device build with a certificate and profile. Used by the **Signed IPA** workflow |
-| `Scripts/build-unsigned-ipa.sh` | Device build with no signature, for signing elsewhere |
+| `swift test` | Engine tests. Also runs on Linux |
+| `Scripts/build.sh`, then `Scripts/test.sh unit` or `ui` | Rendering, media and session tests, or interface tests, in the simulator |
+| `Scripts/build-unsigned-ipa.sh` | Device build, packaged, validated and checksummed |
+| `Scripts/archive.sh`, `Scripts/export-ipa.sh` | Signed archive and IPA with your Apple Developer account |
+| `python3 Scripts/shader-lab/lab.py <folder> <catalog.json>` | Type-checks and runs every effect shader on the CPU, without a Mac |
+| `Scripts/update-registry.sh` | Regenerates the effect registry document |
 
-Signing steps are in [Documentation/SIGNING.md](Documentation/SIGNING.md).
+## Where things are
 
-## Layout
+| Folder | Contents |
+| --- | --- |
+| `Core` | Project model |
+| `CompositionEngine` | Frame evaluation, 3D projection, particles, camera moves |
+| `TimelineEngine` | Timeline edits, undo, property addressing |
+| `AnimationEngine` | Keyframes, curves, expressions, text animation |
+| `Effects`, `Transitions` | Effect and transition registries, preset libraries, LUT reader |
+| `AudioEngine` | Beat and tempo analysis, mixer, audio effects |
+| `AIEngine` | Auto editor, assistant, clip tools |
+| `EditDNA`, `StyleWorkshop` | Reference analysis and rebuilding, editing styles |
+| `ProjectStorage` | Project packages and exchange formats |
+| `MetalShaders`, `RenderEngine` | Shaders, compositor, media decoding, export, render queue |
+| `App`, `GraphEditor` | Interface and Apple-framework services |
+| `Tests` | Engine, rendering and interface tests |
 
-- `Packages/ZMFCore`: project model, keyframes, timeline edits, transitions, audio analysis and mixing, reference analysis, reconstruction, match scoring, styles, assistant. No Apple-only code.
-- `App/Sources`: Metal renderer, media decoding, optical flow, audio playback and recording, export, storage and the interface.
-- `App/Tests`, `App/UITests`: tests that run in the simulator.
-- `project.yml`: the Xcode project definition. The generated project is not committed.
+The first group uses only Foundation, so it builds and is tested on Linux as `ZMFCore`.
 
-More: [local models](docs/MODELS.md) · [dependencies and licences](docs/LICENSES.md)
+## Documents
+
+[Installing](Documentation/INSTALL.md) · [Signing](Documentation/SIGNING.md) · [File formats and exchange](Documentation/EXCHANGE.md) · [Effect registry](Documentation/REGISTRY.md) · [Claude on GitHub](Documentation/CLAUDE_WORKFLOW.md) · [Models](Models/README.md) · [Licences](THIRD_PARTY_LICENSES.md)
+
+Adobe After Effects and other product names belong to their owners. This project is not affiliated with them and contains none of their code, presets or media.

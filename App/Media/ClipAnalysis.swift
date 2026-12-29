@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import Speech
 import Vision
 import ZMFCore
@@ -193,6 +194,54 @@ enum ClipAnalysis {
             }
         }
         return white > w * h / 500
+    }
+
+    // MARK: Animated GIF
+
+    /// Constant frame rate, black where the GIF is transparent. Frames are decoded one at a time.
+    static func movie(fromGIF s: CGImageSource, to out: URL) async throws {
+        let n = CGImageSourceGetCount(s)
+        guard let first = CGImageSourceCreateImageAtIndex(s, 0, nil) else { throw MediaError.unreadable("GIF") }
+        // Browsers play delays under 0.02 s as 0.1 s.
+        let delays = (0..<n).map { i -> Double in
+            let p = CGImageSourceCopyPropertiesAtIndex(s, i, nil) as? [CFString: Any], g = p?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+            let d = (g?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (g?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
+            return d < 0.015 ? 0.1 : d
+        }
+        let fps = Int32(min(max((1 / delays.min()!).rounded(), 10), 50)), k = min(1, 1920 / Double(max(first.width, first.height)))
+        let w = max(2, Int(Double(first.width) * k) / 2 * 2), h = max(2, Int(Double(first.height) * k) / 2 * 2)
+        let writer = try AVAssetWriter(url: out, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: max(2_000_000, w * h * 8)]])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? MediaError.unreadable("GIF") }
+        writer.startSession(atSourceTime: .zero)
+        do {
+            var end = 0.0, frame = 0
+            for i in 0..<n {
+                try Task.checkCancellation()
+                end += delays[i]
+                guard let image = CGImageSourceCreateImageAtIndex(s, i, nil) else { continue }
+                while Double(frame) / Double(fps) < end - 1e-6 || frame == 0 {
+                    var made: CVPixelBuffer?
+                    guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == 0, let made else { throw RenderError.outOfMemory }
+                    CVPixelBufferLockBaseAddress(made, [])
+                    let c = CGContext(data: CVPixelBufferGetBaseAddress(made), width: w, height: h, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(made), space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+                    c?.setFillColor(red: 0, green: 0, blue: 0, alpha: 1); c?.fill(CGRect(x: 0, y: 0, width: w, height: h))
+                    c?.interpolationQuality = .high
+                    c?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+                    CVPixelBufferUnlockBaseAddress(made, [])
+                    while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(3)) }
+                    guard adaptor.append(made, withPresentationTime: CMTime(value: Int64(frame), timescale: fps)) else { throw writer.error ?? MediaError.unreadable("GIF") }
+                    frame += 1
+                }
+            }
+            input.markAsFinished()
+            writer.endSession(atSourceTime: CMTime(value: Int64(frame), timescale: fps))
+        } catch { writer.cancelWriting(); try? FileManager.default.removeItem(at: out); throw error }
+        await writer.finishWriting()
+        if let e = writer.error { throw e }
     }
 
     // MARK: Proxies

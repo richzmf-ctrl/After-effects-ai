@@ -104,8 +104,9 @@ enum ProjectStore {
     static func importMedia(_ url: URL, name: String? = nil, into package: URL) async throws -> MediaAsset {
         let scoped = url.startAccessingSecurityScopedResource(); defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let title = name ?? url.lastPathComponent
-        let ext = url.pathExtension.lowercased(), file = "\(UUID().uuidString).\(ext.isEmpty ? "mov" : ext)"
-        let dst = package.appendingPathComponent(ProjectArchive.mediaFolder).appendingPathComponent(file)
+        let ext = url.pathExtension.lowercased()
+        var file = "\(UUID().uuidString).\(ext.isEmpty ? "mov" : ext)"
+        var dst = package.appendingPathComponent(ProjectArchive.mediaFolder).appendingPathComponent(file)
         try FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: url, to: dst)
         do {
@@ -113,6 +114,13 @@ enum ProjectStore {
                 // Loading it once proves that it can be drawn.
                 _ = try ObjectRenderer.load(dst)
                 return MediaAsset(name: title, kind: .model, fileName: file)
+            }
+            if let s = CGImageSourceCreateWithURL(dst as CFURL, nil), CGImageSourceGetCount(s) > 1, CGImageSourceGetType(s).map({ $0 as String }) == UTType.gif.identifier {
+                // Animated GIFs become a movie, so they can be trimmed, retimed and tracked like any clip.
+                let movie = dst.deletingPathExtension().appendingPathExtension("mov")
+                try await ClipAnalysis.movie(fromGIF: s, to: movie)
+                try? FileManager.default.removeItem(at: dst)
+                dst = movie; file = movie.lastPathComponent
             }
             if let s = CGImageSourceCreateWithURL(dst as CFURL, nil), let p = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any],
                var w = p[kCGImagePropertyPixelWidth] as? Int, var h = p[kCGImagePropertyPixelHeight] as? Int {

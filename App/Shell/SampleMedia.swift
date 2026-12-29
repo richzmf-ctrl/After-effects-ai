@@ -8,11 +8,12 @@ enum SampleMedia {
     struct Shot { var seed: Int; var frames: Int; var zoom = 1.0; var pan = 0.0; var tint = (0.55, 0.45, 0.6) }
 
     /// Real cuts, zooms and a 120 BPM click track, so tests know the true answer.
-    static func movie(_ url: URL, width: Int = 360, height: Int = 640, fps: Int32 = 30, shots: [Shot], clicks: Bool) async throws {
+    static func movie(_ url: URL, width: Int = 360, height: Int = 640, fps: Int32 = 30, shots: [Shot], clicks: Bool, transform: CGAffineTransform = .identity) async throws {
         try? FileManager.default.removeItem(at: url)
         let w = try AVAssetWriter(outputURL: url, fileType: .mov)
         let v = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_000_000]])
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: v, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height])
+        v.transform = transform
         w.add(v)
         let pcm: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000]
         let a = clicks ? AVAssetWriterInput(mediaType: .audio, outputSettings: pcm) : nil

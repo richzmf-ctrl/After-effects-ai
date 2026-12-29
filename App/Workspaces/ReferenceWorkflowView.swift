@@ -9,6 +9,7 @@ struct ReferenceWorkflowView: View {
     @State private var mode = ReconstructionMode.oneToOne
     @State private var options = ReconstructionOptions()
     @State private var audioID: UUID?
+    @State private var pickedAudio = false
     @State private var prompt = ""
     @State private var chosenStyles: Set<UUID> = []
     @State private var link = ""
@@ -46,9 +47,9 @@ struct ReferenceWorkflowView: View {
         } message: { Text("Stores timing, motion, effects and colour settings. No video is copied.") }
     }
 
-    /// The edit's current music, else imported music, else the reference's own sound.
+    /// The edit's current music, else imported music, else the reference's own sound, until something is chosen by hand.
     private func pickSoundtrack() {
-        guard audioID == nil else { return }
+        guard !pickedAudio || audioID.map({ session.project.asset($0) == nil }) == true else { return }
         audioID = session.comp.layers.first { $0.name == "Music" }?.content.assetID ?? session.music.first?.id ?? (reference?.hasAudio == true ? reference?.id : nil)
     }
 
@@ -124,7 +125,7 @@ struct ReferenceWorkflowView: View {
             if model.styles.isEmpty { Text("Save styles from references first.").font(.footnote).foregroundStyle(.secondary) }
             ForEach(model.styles) { s in Toggle(s.name, isOn: Binding(get: { chosenStyles.contains(s.id) }, set: { if $0 { chosenStyles.insert(s.id) } else { chosenStyles.remove(s.id) } })) }
         }
-        MenuRow("Soundtrack", selection: $audioID) {
+        MenuRow("Soundtrack", selection: Binding(get: { audioID }, set: { audioID = $0; pickedAudio = true })) {
             Text("None").tag(UUID?.none)
             if let r = reference, r.hasAudio { Text("Reference audio").tag(Optional(r.id)) }
             ForEach(session.music) { Text($0.name).tag(Optional($0.id)) }

@@ -2,6 +2,13 @@ import SwiftUI
 import UIKit
 import ZMFCore
 
+/// Keeps the screen on while at least one long task runs.
+@MainActor enum KeepAwake {
+    private static var count = 0
+    static func begin() { count += 1; UIApplication.shared.isIdleTimerDisabled = true }
+    static func end() { count = max(0, count - 1); if count == 0 { UIApplication.shared.isIdleTimerDisabled = false } }
+}
+
 @MainActor @Observable final class RenderQueue {
     @MainActor @Observable final class Job: Identifiable {
         /// `interrupted` keeps the finished pieces, so the export can continue.
@@ -100,7 +107,7 @@ import ZMFCore
     private func pump() {
         guard running == nil, let j = jobs.first(where: { $0.state == .waiting }) else { return }
         j.state = .rendering; j.started = Date(); j.before = j.progress; runningID = j.id; expired = false
-        UIApplication.shared.isIdleTimerDisabled = true
+        KeepAwake.begin()
         // iOS grants a short grace period after backgrounding, nothing more.
         var bg = UIBackgroundTaskIdentifier.invalid
         bg = UIApplication.shared.beginBackgroundTask(withName: "Export") { [weak self] in
@@ -116,7 +123,7 @@ import ZMFCore
             } catch is CancellationError { j.state = .cancelled; forget(j) } catch { j.state = .failed(Self.describe(error)); forget(j) }
             if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) }
             running = nil; runningID = nil; expired = false
-            if !jobs.contains(where: { $0.state == .waiting }) { UIApplication.shared.isIdleTimerDisabled = false }
+            KeepAwake.end()
             // An interrupted queue waits until the app is in front again.
             if j.state != .interrupted { pump() } else if UIApplication.shared.applicationState == .active { continueInterrupted() }
         }

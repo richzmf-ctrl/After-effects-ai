@@ -199,6 +199,26 @@ final class RenderTests: RenderTestCase {
         XCTAssertEqual(try ProjectArchive.decode(Data(contentsOf: kept[0].url)).main, p.main)
     }
 
+    /// iPhones store upright video as a sideways picture with a rotation.
+    func testFootageRecordedSidewaysIsUpright() async throws {
+        let shot = SampleMedia.Shot(seed: 8, frames: 10), flat = folder.appendingPathComponent("flat.mov"), turned = folder.appendingPathComponent("turned.mov")
+        try await SampleMedia.movie(flat, width: 320, height: 180, shots: [shot], clicks: false)
+        try await SampleMedia.movie(turned, width: 320, height: 180, shots: [shot], clicks: false, transform: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 180, ty: 0))
+        let a = try await ProjectStore.importMedia(turned, into: folder)
+        XCTAssertEqual(a.width, 180); XCTAssertEqual(a.height, 320)
+        let one = try await VideoFrameReader(url: flat, maxSide: 320), two = try await VideoFrameReader(url: turned, maxSide: 320)
+        let f = try XCTUnwrap(AnalysisService.analysisFrame(try XCTUnwrap(try one.frame(4)))), g = try XCTUnwrap(AnalysisService.analysisFrame(try XCTUnwrap(try two.frame(4))))
+        XCTAssertGreaterThan(g.height, g.width)
+        // Source (x, y) is shown at (height - y, x).
+        var error = 0.0, n = 0.0
+        for y in stride(from: 2, to: f.height - 2, by: 3) { for x in stride(from: 2, to: f.width - 2, by: 3) {
+            let X = g.width - 1 - y * g.width / f.height, Y = x * g.height / f.width
+            let p = Int(f.rgba[(y * f.width + x) * 4 + 1]), q = Int(g.rgba[(Y * g.width + X) * 4 + 1])
+            error += Double(abs(p - q)); n += 1
+        } }
+        XCTAssertLessThan(error / n, 14)
+    }
+
     func testAnimatedGIFBecomesAClip() async throws {
         let u = folder.appendingPathComponent("a.gif"), n = 4
         let d = try XCTUnwrap(CGImageDestinationCreateWithURL(u as CFURL, UTType.gif.identifier as CFString, n, nil))

@@ -276,6 +276,8 @@ import ZMFCore
         pause()
         activity = .init(stage: stage, fraction: 0)
         work = Task {
+            // The screen locking would suspend the app halfway.
+            KeepAwake.begin(); defer { KeepAwake.end() }
             do { try await job() } catch is CancellationError {} catch { self.error = error.localizedDescription }
             activity = nil; work = nil
         }
@@ -299,11 +301,15 @@ import ZMFCore
 
     func importFiles(_ urls: [URL], addToTimeline: Bool) {
         run("Importing") { [self] in
+            var failed: [String] = []
             for (i, u) in urls.enumerated() {
                 activity = .init(stage: "Importing \(i + 1) of \(urls.count)", fraction: 0)
-                let a = try await importFile(u)
+                let a: MediaAsset
+                // One bad file must not cost the others.
+                do { a = try await importFile(u) } catch is CancellationError { throw CancellationError() } catch { failed.append(error.localizedDescription); continue }
                 if addToTimeline { if a.kind == .model { addLayer(a.name, .model(assetID: a.id), seconds: 5) } else { add(a) } }
             }
+            if !failed.isEmpty { throw MediaError.unsupported(failed.joined(separator: "\n")) }
         }
     }
 

@@ -48,6 +48,8 @@ if a.count == 2, a[1] == "registry" {
     }
     print("## Transitions\n\n| Family | Transitions |\n| --- | --- |")
     for f in TransitionKind.Family.allCases { print("| \(f.rawValue) | \(TransitionKind.allCases.filter { $0.family == f && $0 != .cut }.map(\.title).joined(separator: ", ")) |") }
+    print("\n| Level | Transitions |\n| --- | --- |")
+    for l in TransitionKind.Level.allCases { let k = TransitionKind.allCases.filter { $0.level == l && $0 != .cut }; print("| \(l.rawValue) (\(k.count)) | \(k.map(\.title).joined(separator: ", ")) |") }
     print("\n## Editing styles\n\n| Style | Family | Description |\n| --- | --- | --- |")
     for s in EditStyle.builtIn { print("| \(s.name) | \(EditStyle.coreStyles.contains(s) ? "Core" : "ZMF Exclusive") | \(s.notes) |") }
     exit(0)

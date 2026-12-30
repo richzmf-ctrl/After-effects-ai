@@ -42,7 +42,7 @@ public enum AudioAnalyzer {
         let frames = (x.count - size) / hop + 1
         let frameRate = sampleRate / Double(hop)
         let bassBins = max(2, Int(150 * Double(size) / sampleRate))
-        var flux = [Double](repeating: 0, count: frames), bass = flux, rms = flux
+        var flux = [Double](repeating: 0, count: frames), bass = flux, rms = flux, low = flux
         var prev = [Float](repeating: 0, count: size / 2 + 1)
         var buf = [Float](repeating: 0, count: size)
         for f in 0..<frames {
@@ -50,7 +50,8 @@ public enum AudioAnalyzer {
             var e: Float = 0
             for i in 0..<size { let v = x[o + i]; buf[i] = v * window[i]; e += v * v }
             rms[f] = Double((e / Float(size)).squareRoot())
-            let mag = fft.magnitudes(buf).map { log1p($0 * 10) }
+            let raw = fft.magnitudes(buf), mag = raw.map { log1p($0 * 10) }
+            low[f] = Double(raw[1...bassBins].reduce(0, +))
             var s: Float = 0, b: Float = 0
             for k in 1..<mag.count {
                 let d = max(0, mag[k] - prev[k])
@@ -87,7 +88,7 @@ public enum AudioAnalyzer {
         }
         out.quietSections = quiet(rms, rate: frameRate, peak: peak)
         (out.fadeIn, out.fadeOut) = fades(rms, rate: frameRate)
-        out.drops = drops(rms, bass, rate: frameRate, beats: out.beats, time: time)
+        out.drops = drops(rms, low, rate: frameRate, beats: out.beats, time: time)
         return out
     }
 
@@ -206,6 +207,17 @@ public enum AudioAnalyzer {
         for i in w..<(rms.count - w) {
             let a = ((cum[i] - cum[i - w]) / Double(w)).squareRoot(), b = ((cum[i + w] - cum[i]) / Double(w)).squareRoot()
             if b > body * 0.9 { gain[i] = b / max(a, body * 0.05) }
+        }
+        // Speech or strings can be as loud as the song that follows; then the bass gives the drop away.
+        let v = Int(rate * 3)
+        if rms.count > 3 * v {
+            var sum = [0.0]
+            for x in bass { sum.append(sum.last! + x) }
+            let usual = sum.last! / Double(bass.count)
+            for i in v..<(rms.count - v) {
+                let a = (sum[i] - sum[i - v]) / Double(v), b = (sum[i + v] - sum[i]) / Double(v)
+                if b > usual * 0.9 { gain[i] = max(gain[i], 1 + (b / max(a, usual * 0.05) - 1) * 0.55) }
+            }
         }
         var out: [AudioEvent] = []
         var g = gain

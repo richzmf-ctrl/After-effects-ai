@@ -109,13 +109,14 @@ public enum EditingAssistant {
         // Longer names first, so “reverse zoom” is not read as “zoom”.
         let named = TransitionKind.allCases.filter { $0 != .cut }.map { ($0.title.lowercased(), $0) }.sorted { $0.0.count > $1.0.count }
         if let k = named.first(where: { s.contains($0.0) })?.1 { return k }
-        let words: [(String, TransitionKind)] = [("dissolve", .crossfade), ("fade", .crossfade), ("zoom", .zoom), ("whip", .whip), ("slide", .slide), ("blur", .blurThrough), ("warp", .warpZoom), ("wipe", .linearWipe), ("burn", .filmBurn), ("leak", .lightLeak), ("black", .dipToBlack), ("smooth", .zoom)]
+        let words: [(String, TransitionKind)] = [("glass", .shatter), ("page", .pageTurn), ("door", .doors), ("ink", .liquid), ("split screen", .splitPanel), ("kaleido", .kaleido), ("burst", .zoomBurst), ("star ", .starWipe), ("heart", .heartWipe), ("3d", .cube), ("dissolve", .crossfade), ("fade", .crossfade), ("zoom", .zoom), ("whip", .whip), ("slide", .slide), ("blur", .blurThrough), ("warp", .warpZoom), ("wipe", .linearWipe), ("burn", .filmBurn), ("leak", .lightLeak), ("black", .dipToBlack), ("smooth", .zoom)]
         return words.first { s.contains($0.0) }?.1
     }
 
     /// The built-in style whose name or genre words appear in the request.
     static func styleName(in s: String) -> String? {
         let genres: [(String, String)] = [
+            ("3d fan edit", "Fan Edit Drop 3D"), ("3d edit", "Fan Edit Drop 3D"), ("a fan edit", "Fan Edit Drop"), ("beat drop", "Fan Edit Drop"),
             ("superhero", "Superhero (Marvel-inspired)"), ("marvel", "Superhero (Marvel-inspired)"), ("villain", "Villain"), ("origin", "Hero Origin"), ("hero", "Superhero (Marvel-inspired)"), ("minecraft", "Minecraft SMP"), ("smp", "Minecraft SMP"),
             ("dark fantasy", "Dark Fantasy"), ("fantasy", "Dark Fantasy"), ("romantic", "Romantic Character"), ("love island", "Reality Romance (Love Island-inspired)"), ("sad", "Sad Character"), ("emotional", "Sad Character"), ("celebrity", "Celebrity Fan"),
             ("christmas", "Christmas"), ("summer", "Summer Aesthetic"), ("tiktok", "TikTok Velocity"), ("instagram", "Instagram Cinematic Reel"), ("reel", "Instagram Cinematic Reel"), ("youtube", "YouTube Trailer"), ("horror", "Horror"), ("scary", "Horror"),

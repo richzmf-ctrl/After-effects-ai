@@ -216,24 +216,35 @@ struct TransitionBrowser: View {
 
     var body: some View {
         // Without a search, one tile per kind keeps the grid readable; the variations appear under it.
-        let items = TransitionPreset.library.filter { (group == nil || $0.kind.family.rawValue == group) && (search.isEmpty ? $0.seconds == 0.4 && $0.strength == 1 && $0.angle == 0 : $0.name.localizedCaseInsensitiveContains(search)) }
-        BrowserScaffold(title: "Transitions", groups: TransitionKind.Family.allCases.map(\.rawValue), group: $group, search: $search) {
+        let pool = search.isEmpty ? TransitionPreset.basics : TransitionPreset.library.filter { $0.name.localizedCaseInsensitiveContains(search) }
+        BrowserScaffold(title: "Transitions", groups: TransitionKind.Level.allCases.map(\.rawValue), group: $group, search: $search) {
             MenuRow("Length", selection: $length) {
                 Text("As designed").tag(Double?.none)
                 ForEach([0.1, 0.2, 0.3, 0.5, 0.8, 1.2, 2], id: \.self) { Text("\($0.formatted()) s").tag(Optional($0)) }
             }
             LazyVGrid(columns: previewGrid, spacing: 14) {
-                ForEach(items) { t in
-                    Button { pick(t, length ?? t.seconds); dismiss() } label: {
-                        VStack(alignment: .leading, spacing: 4) { TransitionThumbnail(preset: t); Text(search.isEmpty ? t.kind.title : t.name).font(.caption).lineLimit(2) }.contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel(t.name).accessibilityIdentifier("transition-\(t.kind.rawValue)")
-                        .contextMenu {
-                            ForEach(TransitionPreset.library.filter { $0.kind == t.kind && $0.name != t.name }.prefix(26)) { v in Button(v.name) { pick(v, length ?? v.seconds); dismiss() } }
+                ForEach(TransitionKind.Level.allCases.filter { group == nil || $0.rawValue == group }, id: \.self) { level in
+                    let items = pool.filter { $0.kind.level == level }
+                    if !items.isEmpty {
+                        Section {
+                            ForEach(items) { tile($0) }
+                        } header: {
+                            Text("\(level.rawValue) · \(items.count)").font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6).accessibilityAddTraits(.isHeader)
                         }
+                    }
                 }
             }
             Text("Search for a direction or speed (“whip left”, “zoom hard”), or touch and hold a tile for its variations: \(TransitionPreset.library.count) presets from \(TransitionKind.allCases.count - 1) transitions.").font(.caption).foregroundStyle(.secondary).padding(.top, 8)
         }
+    }
+
+    private func tile(_ t: TransitionPreset) -> some View {
+        Button { pick(t, length ?? t.seconds); dismiss() } label: {
+            VStack(alignment: .leading, spacing: 4) { TransitionThumbnail(preset: t); Text(search.isEmpty ? t.kind.title : t.name).font(.caption).lineLimit(2) }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(t.name).accessibilityIdentifier("transition-\(t.kind.rawValue)")
+            .contextMenu {
+                ForEach(TransitionPreset.library.filter { $0.kind == t.kind && $0.name != t.name }.prefix(26)) { v in Button(v.name) { pick(v, length ?? v.seconds); dismiss() } }
+            }
     }
 }
 

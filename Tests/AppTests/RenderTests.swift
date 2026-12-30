@@ -249,6 +249,49 @@ final class RenderTests: RenderTestCase {
         }
     }
 
+    // MARK: Transitions
+
+    /// Every transition as the browser shows it: untouched before and after, different from both clips in the middle.
+    func testEveryTransitionPlays() async throws {
+        executionTimeAllowance = 900
+        let r = try renderer(), s = RenderSettings(scale: 1, motionBlurSamples: 4, flow: .fast), all = TransitionPreset.basics
+        var plain = EffectPreviewer.sample(all[0])
+        plain.main.layers.sort { $0.startFrame < $1.startFrame }
+        for i in 0..<2 { plain.main.layers[i].effects = []; plain.main.layers[i].transform = Transform(); plain.main.layers[i].startFrame = i * 30; plain.main.layers[i].durationFrames = 30; plain.main.layers[i].sourceStart = 0 }
+        let before = try await r.render(plain, plain.main, frame: 12, settings: s), after = try await r.render(plain, plain.main, frame: 55, settings: s)
+        XCTAssertGreaterThan(mean(before, after), 25)
+        let cell = CGSize(width: 120, height: 80), times = [24.0, 27, 30, 33, 36]
+        for level in TransitionKind.Level.allCases {
+            let shown = all.filter { $0.kind.level == level }
+            var stills: [[CGImage]] = []
+            for t in shown {
+                let p = EffectPreviewer.sample(t)
+                let a = try await r.render(p, p.main, frame: 12, settings: s), b = try await r.render(p, p.main, frame: 55, settings: s)
+                XCTAssertLessThan(mean(a, before), 1, "\(t.name) changes the first clip outside its window")
+                XCTAssertLessThan(mean(b, after), 1.5, "\(t.name) changes the second clip outside its window")
+                var row: [CGImage] = [], change = 0.0
+                for f in times {
+                    let m = try await r.render(p, p.main, frame: f, settings: s)
+                    let x = try await r.render(plain, plain.main, frame: f, settings: s)
+                    change = max(change, mean(m, x))
+                    row.append(try XCTUnwrap(m.cgImage()))
+                }
+                XCTAssertGreaterThan(change, 4, "\(t.name) looks like a hard cut")
+                stills.append(row)
+            }
+            let two = (stills.count + 1) / 2, size = CGSize(width: cell.width * CGFloat(times.count) * 2 + 10, height: (cell.height + 14) * CGFloat(two))
+            let sheet = UIGraphicsImageRenderer(size: size, format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }()).image { c in
+                UIColor.black.setFill(); c.fill(CGRect(origin: .zero, size: size))
+                for (i, row) in stills.enumerated() {
+                    let x0 = i < two ? 0 : cell.width * CGFloat(times.count) + 10, y = CGFloat(i % two) * (cell.height + 14)
+                    (shown[i].kind.title as NSString).draw(at: CGPoint(x: x0 + 2, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: 11), .foregroundColor: UIColor.white])
+                    for (k, m) in row.enumerated() { UIImage(cgImage: m).draw(in: CGRect(x: x0 + CGFloat(k) * cell.width, y: y + 13, width: cell.width, height: cell.height)) }
+                }
+            }
+            keep(sheet.cgImage, "transitions-\(level.rawValue)")
+        }
+    }
+
     // MARK: Auto editor
 
     func testEveryStyleMakesARenderableEdit() async throws {

@@ -154,7 +154,7 @@ actor CompositionRenderer {
         let source: MTLTexture
         if isAdjustment { source = back } else {
             guard let t = try await content(cb, l, inset: room, sc) else { return back }
-            source = t
+            source = try cropped(cb, t, l)
         }
         // Effect lengths are in composition pixels of the untransformed layer.
         let pixelScale = Double(source.width) / max(1, isAdjustment ? Double(sc.comp.width) : l.contentWidth)
@@ -167,6 +167,13 @@ actor CompositionRenderer {
             fx = try pass(cb, "fx_lensBlur", [try blur(cb, fx, sigma: Double(u.p.0) * 0.07, full: true)], &u, fx.width, fx.height)
         }
         return try composite(cb, fx, l, over: back, matte: matte, replace: isAdjustment, comp: sc.comp)
+    }
+
+    /// The part of the picture that “Crop to Frame” keeps.
+    private func cropped(_ cb: FrameScope, _ t: MTLTexture, _ l: ResolvedLayer) throws -> MTLTexture {
+        guard let c = l.crop else { return t }
+        var r = SIMD4<Float>(Float(c.x), Float(c.y), Float(c.width), Float(c.height))
+        return try pass(cb, "cropRegion", [t], &r, max(1, Int((Double(t.width) * c.width).rounded())), max(1, Int((Double(t.height) * c.height).rounded())))
     }
 
     /// The layer's own picture before effects, or nil when media is missing.
@@ -194,7 +201,7 @@ actor CompositionRenderer {
             return out
         case .image(let id):
             guard let a = project.asset(id) else { return nil }
-            return try media.image(a, maxSide: Int(max(l.contentWidth, l.contentHeight) * max(1, s.scale) * 1.5))
+            return try media.image(a, maxSide: Int(sourceSide(l) * max(1, s.scale) * 1.5))
         case .text(let t) where t.extrusion > 0:
             return try object(cb, .text(t), l, inset: inset, sc)
         case .model(let id):
@@ -220,8 +227,10 @@ actor CompositionRenderer {
     /// Decode no larger than the layer appears.
     private func decodeSide(_ l: ResolvedLayer, _ s: RenderSettings) -> Int {
         let zoom = min(4, max(1, l.layer.transform.scale.value(at: 0) / 100))
-        return Int((max(l.contentWidth, l.contentHeight) * s.scale * zoom).rounded(.up))
+        return Int((sourceSide(l) * s.scale * zoom).rounded(.up))
     }
+    /// The longer side of the whole picture, of which a cropped layer shows only a part.
+    private func sourceSide(_ l: ResolvedLayer) -> Double { max(l.contentWidth / (l.crop?.width ?? 1), l.contentHeight / (l.crop?.height ?? 1)) }
 
     // MARK: Particles and 3D objects
 
@@ -274,7 +283,8 @@ actor CompositionRenderer {
                               "motionStreaks", "starGlow", "halation", "anamorphicFlare", "lightRays", "ripple", "waveWarp", "turbulentDisplace", "lumaDisplace", "channelShift", "rgbDisplacement", "digitalTear",
                               "pixelDisplacement", "twitchZoom", "twitchSlide", "twitchRotate", "twitchBlur", "gateWeave", "analogInterference", "displaceDissolve", "swirl", "vortex", "bulge"]
         let boxed: Set = ["vignette", "kaleidoscope", "motionTile", "lensDistortion", "lightLeak", "lensFlare", "opticalFlare", "lightBurst", "volumetricBeams", "energyBeam", "polar", "mirror", "crt", "camcorder", "oldTV",
-                          "linearWipe", "radialWipe", "irisWipe", "blindsWipe", "gridWipe"]
+                          "linearWipe", "radialWipe", "irisWipe", "blindsWipe", "gridWipe", "frameCrop", "slantedPanel", "liquidWipe", "shapeWipe", "lightWipe", "panelSlide", "paperRip", "pageCurl", "doorSwing",
+                          "tileTurn", "shatter", "tunnel"]
         let types = Set(l.effects.map(\.type))
         var animated = false
         if case .text(let t) = l.layer.content { animated = t.animator != nil }
@@ -339,7 +349,7 @@ actor CompositionRenderer {
         if case .video(let id) = l.layer.content {
             guard let a = sc.project.asset(id), let n = try await media.neighbours(a, at: l.sourceTime, maxSide: decodeSide(l, sc.settings), proxies: sc.settings.useProxies) else { return nil }
             cb.holds.append(n)
-            return (n.before, n.now, n.after)
+            return (try cropped(cb, n.before, l), try cropped(cb, n.now, l), try cropped(cb, n.after, l))
         }
         var s = sc.settings; s.allowsNeighbours = false; s.flow = .off; s.motionBlurSamples = 1
         func picture(_ offset: Double) async throws -> MTLTexture? {
@@ -357,7 +367,7 @@ actor CompositionRenderer {
             }
         }
         guard let a = try await picture(-1), let b = try await picture(0), let c = try await picture(1) else { return nil }
-        return (a, b, c)
+        return (try cropped(cb, a, l), try cropped(cb, b, l), try cropped(cb, c, l))
     }
 
     private struct FlowUniforms { var hasCoarse: Float; var ratio: Float = 2; var pad = SIMD2<Float>() }

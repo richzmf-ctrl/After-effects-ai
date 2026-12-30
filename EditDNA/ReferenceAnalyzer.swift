@@ -99,7 +99,7 @@ public struct ReferenceAnalysisSession: Sendable {
 
     private func classify(_ c: SceneSegmenter.Cut, before: ReferenceBlueprint.Shot, after: ReferenceBlueprint.Shot) -> ReferenceBlueprint.Transition {
         typealias T = ReferenceBlueprint.Transition
-        if let k = c.kind { return T(frame: c.frame, kind: k, startFrame: c.start, endFrame: c.end, confidence: c.confidence) }
+        if let k = c.kind { return T(frame: c.frame, kind: k, startFrame: c.start, endFrame: c.end, angle: c.angle, confidence: c.confidence) }
         let reach = max(2, Int(frameRate * 0.3))
         let lo = max(before.startFrame + 1, c.frame - min(reach, before.length / 3)), hi = min(after.endFrame, c.frame + min(reach, after.length / 3) + 1)
         // The cut frame itself has no meaningful inter-frame motion.
@@ -121,19 +121,26 @@ public struct ReferenceAnalysisSession: Sendable {
             let e = extent(f, level)
             return T(frame: c.frame, kind: k, startFrame: e.0, endFrame: e.1, angle: angle, confidence: min(0.95, max(0.35, strength)) * c.confidence)
         }
+        // Streaks towards the middle on both sides of the cut: a zoom blur too strong to follow as movement.
+        let streaks = { (f: FrameMetrics) in max(0, f.radial) }
+        let seen = [c.frame] + near, strongest = seen.map { streaks(metrics[$0]) }.sorted(by: >)
+        if strongest[0] > 0.36, strongest[1] > 0.2, strongest[0] > typical(streaks) * 1.8 { return result(.zoomBurst, streaks, max(0.14, strongest[0] * 0.3), 0.5 + strongest[0] * 0.6) }
         let lumaBase = median((before.startFrame..<after.endFrame).filter { $0 < lo || $0 >= hi }.map { metrics[$0].color.luma })
         let window = [c.frame] + near
         let bright = window.map { metrics[$0].color.luma }.max()! - lumaBase
         if bright > 0.25 { return result(.flash, { $0.color.luma - lumaBase }, bright * 0.3, 0.5 + bright) }
         let dark = window.map { metrics[$0].color.luma }.min()!
-        if dark < 0.05, lumaBase > 0.15 { return result(.dipToBlack, { lumaBase - $0.color.luma }, lumaBase * 0.3, 0.8) }
+        let flat = window.contains { metrics[$0].color.luma < 0.05 && metrics[$0].color.contrast < 0.02 }
+        if flat, dark < lumaBase * 0.34 { return result(.dipToBlack, { lumaBase - $0.color.luma }, lumaBase * 0.3, 0.8) }
 
         let rgb = { (f: FrameMetrics) in f.rgbFit > 0.25 ? (f.rgbX * f.rgbX + f.rgbY * f.rgbY).squareRoot() / aw : 0 }
+        // Blur along one direction gives a whip away when the pictures are too smeared to line up.
+        let smear = { (f: FrameMetrics) in f.anisotropy > 0.45 && f.radial < 0.3 ? (f.anisotropy - 0.4) * 0.25 : 0 }
         let candidates: [(TransitionKind, (FrameMetrics) -> Double, Double)] = [
             (.whip, { [aw, ah] f in f.motion.ncc > 0.4 ? (f.motion.tx * f.motion.tx + f.motion.ty * f.motion.ty).squareRoot() / min(aw, ah) : 0 }, 0.035),
             (.zoom, { $0.motion.ncc > 0.4 ? abs($0.motion.logScale) : 0 }, 0.02),
             (.spin, { $0.motion.ncc > 0.4 ? abs($0.motion.rotation) : 0 }, 0.03),
-            (.glitch, rgb, 0.012),
+            (.glitch, rgb, 0.012), (.whip, smear, 0.05),
         ]
         var best: (T, Double)?
         for (kind, f, floor) in candidates {
@@ -142,7 +149,7 @@ public struct ReferenceAnalysisSession: Sendable {
             let need = max(floor, typical(f) * 2.5), ratio = v / need
             guard ratio > 1 else { continue }
             let top = near.max { f(metrics[$0]) < f(metrics[$1]) }!
-            let g = metrics[top].motion
+            let g = metrics[near.filter { metrics[$0].motion.ncc > 0.4 }.max { hypot(metrics[$0].motion.tx, metrics[$0].motion.ty) < hypot(metrics[$1].motion.tx, metrics[$1].motion.ty) } ?? top].motion
             let t = result(kind, f, floor * 0.5, 0.45 + 0.15 * ratio, angle: kind == .whip ? atan2(g.ty, g.tx) * 180 / .pi : 0)
             if ratio > (best?.1 ?? 0) { best = (t, ratio) }
         }
@@ -266,6 +273,12 @@ public struct ReferenceAnalysisSession: Sendable {
         let spread = percentile(corner, 0.9) - percentile(corner, 0.1)
         if cr < 0.6 { add("vignette", ["amount": min(0.9, 1 - cr), "size": 0.6, "softness": 0.6], min(0.6, (0.75 - cr)) * (spread < 0.15 ? 1 : 0.5)) }
 
+        // Black bars at both sides during one shot, the way edits frame a picture as a card.
+        let left = m.map { Double($0.leftBar) }, right = m.map { Double($0.rightBar) }, wide = min(median(left), median(right))
+        if wide >= aw * 0.025, wide < aw * 0.3, abs(median(left) - median(right)) <= max(2, aw * 0.02), percentile(left, 0.8) - percentile(left, 0.2) <= 3, percentile(right, 0.8) - percentile(right, 0.2) <= 3 {
+            add("frameCrop", ["toFrame": 1, "sides": wide / aw, "ends": 0], 0.7)
+        }
+
         let halo = median(m.map(\.halo))
         if halo > 0.06 { add("glow", ["intensity": min(1.5, halo * 6), "threshold": 0.65, "radius": 0.06], min(0.45, 0.15 + halo * 1.5)) }
 
@@ -335,7 +348,7 @@ public struct ReferenceAnalysisSession: Sendable {
 
 /// Finds hard cuts, cuts hidden inside flashes or dips, and dissolves.
 struct SceneSegmenter {
-    struct Cut { var frame: Int; var confidence: Double; var kind: TransitionKind?; var start: Int; var end: Int }
+    struct Cut { var frame: Int; var confidence: Double; var kind: TransitionKind?; var start: Int; var end: Int; var angle = 0.0 }
     let m: [FrameMetrics]
     let fps: Double
     let analysisWidth: Double
@@ -355,8 +368,8 @@ struct SceneSegmenter {
         return max(0, g.ncc - max(0, abs(g.logScale) - 0.25) - max(0, abs(g.rotation) - 0.12) - 0.8 * max(0, shift - 0.3))
     }
 
-    /// Nearly featureless and very bright or dark.
-    private func blank(_ i: Int) -> Bool { m[i].color.contrast < 0.045 && (m[i].color.luma > 0.8 || m[i].color.luma < 0.06) }
+    /// Nearly featureless and very bright or dark. A dark scene still has a little structure; black has none.
+    private func blank(_ i: Int) -> Bool { m[i].color.luma > 0.8 ? m[i].color.contrast < 0.045 : m[i].color.luma < 0.06 && m[i].color.contrast < 0.014 }
 
     func run() -> [Cut] {
         let n = m.count
@@ -374,8 +387,11 @@ struct SceneSegmenter {
             // Compare frames clear of the boundary: a passing glitch returns to the same scene.
             cuts.append(Cut(frame: i, confidence: min(1, 0.35 + score[i]), kind: nil, start: i, end: i))
         }
+        cuts += softened(avoiding: cuts)
         cuts = mergeBlanks(cuts)
         cuts = dropPassing(cuts)
+        cuts = cuts.map { $0.kind == nil ? gradual($0) : $0 }
+        cuts += wipes(avoiding: cuts)
         cuts += dissolves(avoiding: cuts)
         cuts.sort { $0.frame < $1.frame }
         var out: [Cut] = []
@@ -418,6 +434,103 @@ struct SceneSegmenter {
             }
         }
         return s.indices.filter { !drop.contains($0) }.map { s[$0] }
+    }
+
+    /// Cuts with one mixed frame in between, which is what changing a video's frame rate leaves behind.
+    private func softened(avoiding cuts: [Cut]) -> [Cut] {
+        (2..<max(2, m.count - 2)).compactMap { i in
+            let quiet = median(((i - 2)...(i + 2)).map { m[$0].diff })
+            guard min(m[i].diff, m[i + 1].diff) > max(0.015, quiet * 0.9), m[i - 1].diff < m[i].diff * 0.5, i + 2 >= m.count || m[i + 2].diff < m[i + 1].diff * 0.5,
+                  !cuts.contains(where: { abs($0.frame - i) <= 3 }) else { return nil }
+            let a = m[i - 1].thumb.v, b = m[i + 1].thumb.v, t = m[i].thumb.v
+            var dot: Float = 0, dd: Float = 0, sep: Float = 0, rest: Float = 0
+            for p in a.indices { let d = b[p] - a[p]; dot += (t[p] - a[p]) * d; dd += d * d; sep += abs(d) }
+            let al = dot / max(dd, 1e-6)
+            for p in a.indices { rest += abs(t[p] - a[p] - al * (b[p] - a[p])) }
+            guard al > 0.15, al < 0.85, rest < sep * 0.3, dissimilarity(i - 1, i + 1) > 0.42 else { return nil }
+            return Cut(frame: al >= 0.5 ? i : i + 1, confidence: 0.7, kind: nil, start: i, end: i)
+        }
+    }
+
+    /// Reveals so gradual that no single frame looked like a cut.
+    private func wipes(avoiding cuts: [Cut]) -> [Cut] {
+        let odd = m.map { $0.motion.ncc < 0.93 }
+        var found: [Cut] = []
+        for i in stride(from: 5, to: m.count - 8, by: 2) where !cuts.contains(where: { $0.end >= i - 4 && $0.start <= i + 5 }) && odd[(i - 3)...(i + 3)].filter({ $0 }).count >= 3 {
+            var c = gradual(Cut(frame: i, confidence: 0, kind: nil, start: i, end: i))
+            guard let k = c.kind, k != .crossfade, dissimilarity(c.start, c.end) > 0.35 else { continue }
+            c.frame = (c.start + c.end) / 2
+            found.append(c)
+        }
+        var out: [Cut] = []
+        for c in found.sorted(by: { $0.confidence > $1.confidence }) where !out.contains(where: { $0.end + 4 >= c.start && $0.start - 4 <= c.end }) { out.append(c) }
+        return out
+    }
+
+    /// Looks again at an abrupt change: some are quick dissolves, or wipes in which every
+    /// part of the picture already shows either one scene or the other.
+    private func gradual(_ c: Cut) -> Cut {
+        let n = m.count
+        var best: (Cut, Double)?
+        for i in max(0, c.frame - 4)..<c.frame {
+            for e in [c.frame + 2, c.frame + 3, c.frame + 5, c.frame + 7, c.frame + 10] where e < n && e - i >= 4 {
+                let a = m[i].thumb.v, b = m[e].thumb.v, w = m[i].thumb.w, count = Float(a.count)
+                let telling = a.indices.filter { abs(b[$0] - a[$0]) > 0.07 }
+                guard telling.count > a.count / 5 else { continue }
+                // At a real cut nearly all of the change happens in one step.
+                let steps = ((i + 1)...e).map { m[$0].diff }
+                guard steps.max()! < steps.reduce(0, +) * 0.8 else { continue }
+                var sep: Float = 0, dd: Float = 0
+                for p in a.indices { let d = b[p] - a[p]; sep += abs(d); dd += d * d }
+                sep /= count
+                var shares: [Float] = [], alphas: [Float] = [], either: Float = 0, blend: Float = 0, when = [Float](repeating: Float(e - i), count: telling.count)
+                for j in (i + 1)..<e {
+                    let t = m[j].thumb.v
+                    var dot: Float = 0
+                    for p in a.indices { dot += (t[p] - a[p]) * (b[p] - a[p]) }
+                    let al = dot / dd
+                    var share = 0, near: Float = 0, mixed: Float = 0
+                    for (q, p) in telling.enumerated() {
+                        let da = abs(t[p] - a[p]), db = abs(t[p] - b[p])
+                        near += min(da, db); mixed += abs(t[p] - a[p] - al * (b[p] - a[p]))
+                        if db < da { share += 1; when[q] = min(when[q], Float(j - i)) }
+                    }
+                    either = max(either, near / Float(telling.count) / sep); blend = max(blend, mixed / Float(telling.count) / sep)
+                    shares.append(Float(share) / Float(telling.count)); alphas.append(al)
+                }
+                func rises(_ v: [Float]) -> Bool { zip(v, v.dropFirst()).allSatisfy { $1 > $0 - 0.06 } }
+                let between = shares.filter { $0 > 0.12 && $0 < 0.88 }.count, partly = alphas.filter { $0 > 0.12 && $0 < 0.88 }.count
+                // Camera movement explains itself; a wipe keeps changing the picture in ways no movement does.
+                let unexplained = ((i + 1)...e).filter { $0 != c.frame && m[$0].motion.ncc < 0.93 }.count
+                if between >= 3, unexplained >= 2, rises(shares), either < 0.3, either < blend * 0.62 {
+                    let (kind, angle) = shape(telling.map { ($0 % w, $0 / w) }, when, w, m[i].thumb.h)
+                    let q = Double(either) + 0.004 * Double(e - i)
+                    if q < best?.1 ?? .infinity { best = (Cut(frame: c.frame, confidence: min(0.9, 1 - Double(either)), kind: kind, start: i, end: e, angle: angle), q) }
+                } else if partly >= 2, rises(alphas), blend < 0.35, blend < either {
+                    let q = 0.1 + Double(blend) + 0.004 * Double(e - i)
+                    if q < best?.1 ?? .infinity { best = (Cut(frame: c.frame, confidence: min(0.85, 0.95 - Double(blend)), kind: .crossfade, start: i, end: e), q) }
+                }
+            }
+        }
+        return best?.0 ?? c
+    }
+
+    /// Which wipe it is, from when each part of the picture changed.
+    private func shape(_ at: [(Int, Int)], _ when: [Float], _ w: Int, _ h: Int) -> (TransitionKind, Double) {
+        let n = Double(at.count), t = when.map(Double.init), mt = t.reduce(0, +) / n
+        func correlation(_ v: [Double]) -> (r: Double, slope: Double) {
+            let mv = v.reduce(0, +) / n
+            var vv = 0.0, tt = 0.0, vt = 0.0
+            for i in v.indices { vv += (v[i] - mv) * (v[i] - mv); tt += (t[i] - mt) * (t[i] - mt); vt += (v[i] - mv) * (t[i] - mt) }
+            return vv > 0 && tt > 0 ? (vt / (vv * tt).squareRoot(), vt / vv) : (0, 0)
+        }
+        let x = correlation(at.map { Double($0.0) }), y = correlation(at.map { Double($0.1) })
+        let r = correlation(at.map { p in hypot(Double(p.0) - Double(w - 1) / 2, Double(p.1) - Double(h - 1) / 2) })
+        let straight = (x.r * x.r + y.r * y.r).squareRoot()
+        if straight > 0.88 { return (.linearWipe, atan2(y.slope, x.slope) * 180 / .pi) }
+        if r.r > 0.85 { return (.irisWipe, 0) }
+        // It may still lean to one side.
+        return (.liquid, x.slope < 0 ? 180 : 0)
     }
 
     /// A dissolve's middle frames are blends of its two ends.

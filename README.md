@@ -2,7 +2,7 @@
 
 A native motion-graphics and video editor for iPhone and iPad by ZMF Studios. Version 0.1.0, "The Ultimate Editing Update".
 
-It has a layer compositor with keyframes, graphs, expressions, 3D and 113 GPU effects, an auto editor that cuts your clips to music in 30 styles, and **ZMF EditDNA**, which measures a finished edit and rebuilds it as an editable timeline with your own footage. Everything runs on the device: no account, cloud, credits, ads or watermark.
+It has a layer compositor with keyframes, graphs, expressions, 3D and 125 GPU effects, 64 transitions from simple to 3D, an auto editor that cuts your clips to music in 32 styles, and **ZMF EditDNA**, which measures a finished edit and rebuilds it as an editable timeline with your own footage. Everything runs on the device: no account, cloud, credits, ads or watermark.
 
 - iOS and iPadOS 18 or later, ARM64. Designed first for iPhone 16 Pro.
 - Swift, SwiftUI, Metal, AVFoundation, Vision, SceneKit. No third-party code in the app.

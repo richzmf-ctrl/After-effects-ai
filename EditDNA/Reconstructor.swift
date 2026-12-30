@@ -33,6 +33,8 @@ public struct ReconstructionOptions: Sendable, Equatable {
     public var interpolation = FrameInterpolationMode.blend
     /// How far transitions move, blur and glow.
     public var transitionStrength = 1.0
+    /// Second clips next to split shots. Off when the caller still changes the clips' timing and adds them itself.
+    public var includeSplits = true
     /// Another frame size than the reference's; positions and moves scale with it.
     public var width: Int?, height: Int?
     public init() {}
@@ -70,6 +72,7 @@ public enum Reconstructor {
                   let inc = comp.layers.first(where: { $0.referenceShot == i + 1 })?.id else { continue }
             try? TransitionBuilder.apply(t.kind, to: &comp, outgoing: out, incoming: inc, frames: max(2, t.length), angle: t.angle, strength: options.transitionStrength, confidence: t.confidence)
         }
+        if options.includeSplits { addSplits(to: &comp, bp, assets: assets) }
         if options.includeText { for t in bp.texts where t.confidence >= options.minimumConfidence { comp.layers.append(text(t, comp)) } }
         if options.includeLetterbox, bp.letterbox > 0.01 {
             for (name, sign) in [("Letterbox top", -1.0), ("Letterbox bottom", 1.0)] {
@@ -89,7 +92,7 @@ public enum Reconstructor {
         }
         // Anything the user added by hand survives a regenerate.
         let generated: Set<String> = ["Letterbox top", "Letterbox bottom", "Music"]
-        comp.layers += (existing?.layers ?? []).filter { $0.referenceShot == nil && !generated.contains($0.name) && !$0.name.hasPrefix(textPrefix) }
+        comp.layers += (existing?.layers ?? []).filter { $0.referenceShot == nil && !generated.contains($0.name) && !$0.name.hasPrefix(textPrefix) && !$0.name.hasSuffix(splitSuffix) }
 
         comp.markers = bp.shots.dropFirst().map { Marker(frame: $0.startFrame, kind: .cut) }
         if let au = bp.audio {
@@ -102,6 +105,59 @@ public enum Reconstructor {
     }
 
     static let textPrefix = "Text: "
+    /// Marks a shot that shares the picture with the clip before it.
+    static let splitType = "split", splitSuffix = " · split"
+
+    /// In a split shot the new clip slides in as a slanted panel while the clip before it plays on underneath.
+    /// Runs after the transitions, so that the lower clip can take part in the one that ends the shot.
+    static func addSplits(to comp: inout Composition, _ bp: ReferenceBlueprint, assets: [MediaAsset]) {
+        for (n, shot) in bp.shots.enumerated() where n > 0 {
+            guard let e = shot.effects.first(where: { $0.type == splitType }), let share = e.parameters["share"],
+                  let k = comp.layers.firstIndex(where: { $0.referenceShot == n }), let before = comp.layers.first(where: { $0.referenceShot == n - 1 }),
+                  !comp.layers[k].isReconstructionLocked, !comp.layers[k].effects.contains(where: { $0.type == "slantedPanel" }) else { continue }
+            let wash = e.parameters["wash"] ?? 0, length = Double(comp.layers[k].durationFrames - 1), beat = e.parameters["beat"] ?? 0.5 * comp.frameRate
+            let arrives = min(max(3, beat * 0.75), length * 0.6), bars = comp.layers[k].effects.first { $0.type == "frameCrop" }?.parameters["sides"]?.base ?? 0
+            func made(_ type: String, _ constants: [String: Double], _ moving: [String: [Keyframe]] = [:]) -> Effect {
+                var x = EffectCatalog[type]!.make(constants)
+                for (key, v) in moving { x.parameters[key] = AnimatedValue(keyframes: v) }
+                return x
+            }
+            func slide(_ to: Double) -> Effect { made("motionTile", [:], ["offsetX": [Keyframe(0, 0, .exponentialOut), Keyframe(arrives, to, .linear), Keyframe(length, to * 1.05, .hold)]]) }
+            let dark = ["darkR", "darkG", "darkB"], light = ["lightR", "lightG", "lightB"]
+            func lit(_ low: [Double], _ high: [Double], _ keys: [Keyframe]) -> Effect { made("duotone", Dictionary(uniqueKeysWithValues: zip(dark + light, low + high)), ["amount": keys]) }
+
+            var under = comp.layers[k]
+            under.id = UUID(); under.name = before.name + splitSuffix; under.referenceShot = nil
+            under.content = before.content; under.focusX = before.focusX; under.focusY = before.focusY
+            // Carries on where the clip stopped, as far as its footage reaches.
+            let f = comp.frameRate, now = before.sourceTime(atCompFrame: Double(under.startFrame), frameRate: f), was = before.sourceTime(atCompFrame: Double(under.startFrame) - 2, frameRate: f)
+            under.timeRemap = nil; under.speed = min(max(abs(now - was) / 2 * f, 0.2), 3); under.sourceStart = max(0, now)
+            if case .video(let id) = under.content, let a = assets.first(where: { $0.id == id }) {
+                let need = Double(under.durationFrames) / f, room = max(0, a.duration - 1 / max(a.frameRate, 24))
+                if under.speed * need > room { under.speed = max(room / need, 0.05) }
+                under.sourceStart = min(under.sourceStart, max(0, room - under.speed * need))
+            }
+            let grading: Set = ["colorGrade", "colorMatch"]
+            under.effects = before.effects.filter { grading.contains($0.type) } + under.effects.filter { !grading.contains($0.type) }
+            for i in under.effects.indices { under.effects[i].id = UUID() }
+
+            func add(_ list: [Effect], to l: inout Layer) {
+                var at = l.effects.firstIndex { $0.type == "frameCrop" } ?? l.effects.firstIndex { !grading.contains($0.type) } ?? l.effects.count
+                // Sliding must not move the bars, so the cut to the frame comes first and the bars last.
+                l.effects.insert(made("frameCrop", ["toFrame": 1, "sides": 0]), at: at); at += 1
+                l.effects.insert(contentsOf: list, at: at)
+            }
+            let hold = [Keyframe(0, wash, .linear), Keyframe(length * 0.5, wash, .easyEase), Keyframe(length * 0.85, wash * 0.35, .hold)]
+            add([slide(-(share - bars) / 2)] + (wash > 0 ? [lit([0.02, 0, 0.09], [0.52, 0.34, 1], hold)] : []), to: &under)
+            // The panel reaches past the edge of the frame, so only its inner edge shows. Units are half the frame's width.
+            let width = min(1, share + 0.1), rest = 1 - 2 * share + width
+            let panel = made("slantedPanel", ["width": width, "line": 0], [
+                "position": [Keyframe(0, 1 + width + 0.1, .exponentialOut), Keyframe(arrives, rest, .linear), Keyframe(length, rest - 0.05, .hold)],
+                "angle": [Keyframe(0, -7, .easeOut), Keyframe(arrives, 1, .linear), Keyframe(length, 4, .hold)]])
+            add([slide(0.5 - (share + bars) / 2)] + (wash > 0 ? [lit([0.07, 0, 0.01], [1, 0.36, 0.3], [Keyframe(0, wash, .hold)])] : []) + [panel], to: &comp.layers[k])
+            comp.layers.insert(under, at: k)
+        }
+    }
 
     private static func text(_ t: ReferenceBlueprint.TextSegment, _ comp: Composition) -> Layer {
         var spec = TextSpec(t.string)

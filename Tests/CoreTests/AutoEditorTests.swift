@@ -27,7 +27,7 @@ func autoSong(_ duration: Double = 60, bpm: Double = 100) -> (MediaAsset, AudioB
 @Suite struct AutoEditorTests {
     @Test func everyRequestedStyleExists() {
         let names = EditStyle.builtIn.map(\.name)
-        #expect(names.count == 30 && Set(names).count == 30 && Set(EditStyle.builtIn.map(\.id)).count == 30)
+        #expect(names.count == 32 && Set(names).count == 32 && Set(EditStyle.builtIn.map(\.id)).count == 32)
         #expect(EditStyle.coreStyles.map(\.name) == ["Molly-inspired", "Jay-inspired", "Zoom", "Slide", "Reverse", "Null Slide", "Smooth", "Soft", "Teddy-inspired"])
         for s in EditStyle.builtIn {
             #expect(s.transitions.keys.allSatisfy { TransitionKind(rawValue: $0) != nil })
@@ -143,7 +143,7 @@ func autoSong(_ duration: Double = 60, bpm: Double = 100) -> (MediaAsset, AudioB
         for k in ["averageSpeed", "reverseShare", "alternatesDirection", "boomerang", "beatHits", "rampsEachBeat", "skew", "shutterAngle", "interpolation", "look", "edges", "overlays", "framing", "transitionStrength", "letterbox", "fadeIn", "fadeOut", "defaultDuration"] { j[k] = nil }
         j["version"] = 1
         let s = try EditStyle.decode(JSONSerialization.data(withJSONObject: j))
-        #expect(s.name == "Old" && s.version == 2 && s.beatHits.isEmpty && s.averageSpeed == 1)
+        #expect(s.name == "Old" && s.version == EditStyle.currentVersion && s.phrase == nil && s.beatHits.isEmpty && s.averageSpeed == 1)
         for b in EditStyle.builtIn { #expect(try EditStyle.decode(b.encoded()) == b) }
     }
 

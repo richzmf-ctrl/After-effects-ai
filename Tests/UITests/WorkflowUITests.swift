@@ -69,6 +69,15 @@ final class WorkflowUITests: XCTestCase {
         app.descendants(matching: .any)["preview"].firstMatch.tap(); sleep(3); shot("auto-edit-playing")
     }
 
+    func testFanEditStyleAndItsPattern() {
+        app.launch()
+        tap("workspace-styles"); tap("style-Fan Edit Drop")
+        tap("patternAdd"); shot("beat-pattern")
+        app.swipeUp(); shot("beat-pattern-steps")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertFalse(app.alerts["Something went wrong"].exists)
+    }
+
     func testRecreateReferenceEdit() {
         app.launchArguments = ["-seedReference"]; app.launch()
         wait(find("media-Clip B.mov"), 180, "seeding")

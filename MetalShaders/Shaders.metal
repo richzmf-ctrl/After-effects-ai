@@ -163,6 +163,12 @@ kernel void resample(texture2d<float, access::sample> src [[texture(0)]], textur
     dst.write(c * 0.25, gid);
 }
 
+// A part of a picture: `r` is its corner and its size, 0…1.
+kernel void cropRegion(texture2d<float, access::sample> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]], constant float4 &r [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    BOUNDS
+    dst.write(src.sample(linClamp, r.xy + uv * r.zw), gid);
+}
+
 // SceneKit's picture to the working format: averaged, and gamma-encoded when SceneKit drew linear light.
 kernel void object_resolve(texture2d<float, access::sample> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]], constant float &linear [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
     BOUNDS
@@ -375,12 +381,13 @@ FX(kaleidoscope) {
     float2 a = float2(u.size.x / u.size.y, 1), d = (uv - 0.5) * a;
     float n = max(2.0, floor(u.p[0])), seg = 2 * M_PI_F / n, t = atan2(d.y, d.x) + u.p[1] * M_PI_F / 180;
     t = abs(t - seg * floor(t / seg) - seg * 0.5);
-    dst.write(src.sample(linMirror, float2(cos(t), sin(t)) * length(d) / a + 0.5), gid);
+    dst.write(src.sample(linMirror, mix(uv, float2(cos(t), sin(t)) * length(d) / a + 0.5, u.p[2])), gid);
 }
 
 FX(motionTile) {
     BOUNDS
-    dst.write(src.sample(linMirror, (uv - 0.5) * u.p[0] + 0.5 - float2(u.p[1], u.p[2])), gid);
+    float2 a = float2(u.size.x / u.size.y, 1);
+    dst.write(src.sample(linMirror, rot2((uv - 0.5) * a, -u.p[3] * M_PI_F / 180) / a * u.p[0] + 0.5 - float2(u.p[1], u.p[2])), gid);
 }
 
 FX(exposureFlash) {

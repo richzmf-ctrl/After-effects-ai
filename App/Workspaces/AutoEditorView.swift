@@ -19,11 +19,11 @@ struct AutoEditorView: View {
 
     private enum Family: String, CaseIterable { case core = "Core", exclusive = "ZMF Exclusive", mine = "Mine" }
     enum Aspect: String, CaseIterable {
-        case vertical = "9:16", landscape = "16:9", square = "1:1", portrait = "4:5", photo = "3:2", wide = "21:9", project = "Same as project"
+        case vertical = "9:16", landscape = "16:9", square = "1:1", portrait = "4:5", photo = "3:2", wide = "21:9", card = "5:3", project = "Same as project"
         var size: (Int, Int)? {
             switch self {
             case .vertical: (1080, 1920); case .landscape: (1920, 1080); case .square: (1080, 1080); case .portrait: (1080, 1350)
-            case .photo: (1620, 1080); case .wide: (2520, 1080); case .project: nil
+            case .photo: (1620, 1080); case .wide: (2520, 1080); case .card: (1800, 1080); case .project: nil
             }
         }
     }

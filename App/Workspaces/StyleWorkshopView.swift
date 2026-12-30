@@ -54,9 +54,10 @@ struct StyleWorkshopView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(s.name).font(.headline)
                 if !s.notes.isEmpty { Text(s.notes).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                if let p = s.phrase { Text("Beat pattern: \(p.steps.count) steps every \(Int(p.beats)) beats").font(.caption2).foregroundStyle(Theme.accent) }
                 Text("Clips average \((s.clipLengths.reduce(0, +) / Double(max(1, s.clipLengths.count))).formatted(.number.precision(.fractionLength(1)))) s · \(Int(s.beatSync * 100))% on beat").font(.caption2).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).accessibilityIdentifier("style-\(s.name)")
     }
 }
 
@@ -69,7 +70,7 @@ struct StyleEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form { about; rhythm; transitions; beats; effectLists; atmosphere; framing }
+            Form { about; rhythm; transitions; pattern; beats; effectLists; atmosphere; framing }
             .navigationTitle(isNew ? "New style" : "Style").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -106,10 +107,59 @@ struct StyleEditor: View {
             ForEach(style.transitions.keys.sorted(), id: \.self) { k in
                 row(TransitionKind(rawValue: k)?.title ?? k, "%", 0...100, (style.transitions[k] ?? 0) * 100) { style.transitions[k] = $0 / 100 }
             }.onDelete { i in let keys = style.transitions.keys.sorted(); i.forEach { style.transitions[keys[$0]] = nil } }
-            Menu("Add transition") { ForEach(TransitionKind.allCases.filter { style.transitions[$0.rawValue] == nil }, id: \.self) { k in Button(k.title) { style.transitions[k.rawValue] = 0.25 } } }
+            Menu("Add transition") {
+                ForEach(TransitionKind.Level.allCases, id: \.self) { v in
+                    Menu(v.rawValue) { ForEach(TransitionKind.allCases.filter { $0.level == v && style.transitions[$0.rawValue] == nil }, id: \.self) { k in Button(k.title) { style.transitions[k.rawValue] = 0.25 } } }
+                }
+            }
             row("Length", " s", 0.05...2, style.transitionLength) { style.transitionLength = $0 }
             row("Strength", "%", 10...250, style.transitionStrength * 100) { style.transitionStrength = $0 / 100 }
-        } header: { Text("Transitions") } footer: { Text("Shares are compared with each other; they don't have to add up to 100.") }
+        } header: { Text(style.phrase == nil ? "Transitions" : "Transitions before the drop") } footer: { Text("Shares are compared with each other; they don't have to add up to 100.") }
+    }
+
+    @ViewBuilder private var pattern: some View {
+        Section {
+            if let p = style.phrase {
+                Stepper("Repeats every \(Int(p.beats)) beats", value: phrase(\.beats, 16), in: 2...64, step: 2)
+                row("Opening before the drop", "%", 0...80, p.intro * 100) { style.phrase?.intro = $0 / 100 }
+                Stepper(p.pickup > 0 ? "Starts \(Int(p.pickup)) beats before the drop" : "Starts on the drop", value: phrase(\.pickup, 0), in: 0...p.beats, step: 1)
+                ForEach(p.steps.indices, id: \.self) { step($0) }.onDelete { style.phrase?.steps.remove(atOffsets: $0) }
+                Button("Add step") { style.phrase?.steps.append(.init(min((p.steps.map(\.beat).max() ?? -1) + 1, p.beats - 0.25), .zoomBurst)) }.accessibilityIdentifier("patternAdd")
+                Button("Remove pattern", role: .destructive) { style.phrase = nil }
+            } else {
+                Menu("Add a beat pattern") {
+                    Button("Bursts, reveals and whips") { style.phrase = EditStyle.dropPattern }
+                    Button("3D turns") { style.phrase = EditStyle.spacePattern }
+                    Button("Start with one burst per bar") { style.phrase = Phrase(beats: 4, steps: [.init(0, .zoomBurst, flash: 0.2)]) }
+                }
+            }
+        } header: { Text("Beat pattern") } footer: { Text("Puts chosen transitions on chosen beats after the drop and repeats them to the end. Learned automatically from edits that repeat themselves.") }
+    }
+
+    private func phrase(_ k: WritableKeyPath<Phrase, Double>, _ other: Double) -> Binding<Double> {
+        Binding(get: { style.phrase?[keyPath: k] ?? other }, set: { style.phrase?[keyPath: k] = $0; if let p = style.phrase, p.pickup > p.beats { style.phrase?.pickup = p.beats } })
+    }
+
+    @ViewBuilder private func step(_ i: Int) -> some View {
+        if let p = style.phrase, p.steps.indices.contains(i) {
+            let q = p.steps[i]
+            DisclosureGroup("Beat \((q.beat + 1).formatted(.number.precision(.fractionLength(0...2)))) · \(q.split > 0.02 ? "Split screen" : q.kind.title)") {
+                Picker("Transition", selection: Binding(get: { q.kind }, set: { k in style.phrase?.steps[i].transition = k.rawValue; style.phrase?.steps[i].angle = k.directions.first ?? 0 })) {
+                    ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.disabled(q.split > 0.02)
+                if q.kind.isDirectional {
+                    // A learned direction may lie between the usual ones.
+                    let ways = q.kind.directions.contains(q.angle) ? q.kind.directions : [q.angle] + q.kind.directions
+                    Picker("Direction", selection: Binding(get: { q.angle }, set: { style.phrase?.steps[i].angle = $0 })) { ForEach(ways, id: \.self) { Text(TransitionKind.directionName($0).capitalized).tag($0) } }
+                }
+                row("Beat", "", 1...max(1.25, p.beats + 0.75), q.beat + 1) { style.phrase?.steps[i].beat = (($0 - 1) * 8).rounded() / 8 }
+                row("Length", " beats", 0.1...4, q.length) { style.phrase?.steps[i].length = $0 }
+                row("Burst of light", "%", 0...100, q.flash * 100) { style.phrase?.steps[i].flash = $0 / 100 }
+                row("Side bars", "%", 0...40, q.bars * 100) { style.phrase?.steps[i].bars = $0 / 100 }
+                row("Split screen", "%", 0...80, q.split * 100) { style.phrase?.steps[i].split = $0 / 100 }
+                if q.split > 0.02 { row("Violet and red light", "%", 0...100, q.wash * 100) { style.phrase?.steps[i].wash = $0 / 100 } }
+            }
+        }
     }
 
     @ViewBuilder private var beats: some View {

@@ -401,7 +401,7 @@ FX2(deepBloom) {
     float4 c = src.sample(linClamp, uv); float3 g = aux.sample(linClamp, uv).rgb * u.p[1] * float3(u.p[5], u.p[6], u.p[7]);
     float3 l = pow(max(c.rgb, 0), 2.2) + g;
     // Roll off instead of clipping, so bright cores keep their colour.
-    l = mix(l, 1 - exp(-l * 1.35), smoothstep(0.55, 1.4, max(l.r, max(l.g, l.b))) * 0.6);
+    l = mix(l, 1 - exp(-l * 1.35), smoothstep(0.55, 1.4, max(l.r, max(l.g, l.b))) * 0.6 * saturate(u.p[1] * 3));
     float3 o = pow(l, 1 / 2.2);
     dst.write(float4(o, saturate(max(c.a, max(o.r, max(o.g, o.b))))), gid);
 }

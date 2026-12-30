@@ -79,7 +79,32 @@ extension EditStyle {
         },
     ]
 
+    /// Sixteen beats of bursts, reveals and whips, with a split screen in the fifth and sixth.
+    public static let dropPattern = Phrase(beats: 16, intro: 0.34, pickup: 6, tempo: 125, steps: [
+        .init(0, .zoomBurst, length: 0.65, flash: 0.2), .init(0.9, .liquid, angle: 180, length: 0.9), .init(2, .whip, angle: 90, length: 0.65), .init(3.5, .spin, length: 0.65),
+        .init(4, .cut, flash: 0.25, bars: 0.07, split: 0.46, wash: 0.55), .init(6, .zoomBurst, length: 0.65, flash: 0.1), .init(6.75, .crossfade, length: 0.35),
+        .init(8, .zoomBurst, length: 0.65, flash: 0.25), .init(8.75, .crossfade, length: 0.25), .init(9, .crossfade, length: 0.25), .init(9.3, .cut),
+        .init(10, .zoomBurst, length: 0.65, flash: 0.1), .init(12, .zoomBurst, length: 0.65, flash: 0.1), .init(14, .lensWhip, angle: 180, length: 0.65), .init(14.7, .crossfade, length: 0.35, bars: 0.07),
+    ])
+    /// The same accents with turns through space.
+    public static let spacePattern = Phrase(beats: 16, intro: 0.3, pickup: 4, tempo: 125, steps: [
+        .init(0, .shatter, length: 1, flash: 0.3), .init(1.5, .cube, length: 0.9), .init(3, .room, angle: 90, length: 0.9),
+        .init(4, .cut, flash: 0.2, bars: 0.07, split: 0.46, wash: 0.5), .init(6, .tunnel, length: 1), .init(7, .carousel, angle: 180, length: 0.9),
+        .init(8, .flyThrough, length: 1, flash: 0.35), .init(9.5, .stripTurn, angle: 90, length: 0.9), .init(11, .pageTurn, angle: 180, length: 0.9),
+        .init(12, .doors, length: 0.9, flash: 0.15), .init(13.25, .tileFlip, length: 0.9), .init(14.5, .cardSwap, length: 0.9),
+    ])
+
     public static let exclusiveStyles: [EditStyle] = [
+        style("Fan Edit Drop", exclusive, "A calm opening, then the beat drops: light bursts, ink reveals, whips, spins and a split screen on a fixed 16-beat pattern.", [2.4, 1.2, 1.1, 1.3, 0.6], [.cut: 1], length: 0.3) {
+            $0.phrase = dropPattern; $0.motions = [zoom(1, 1.06, .linear), zoom(1.07, 1, .linear), pan(0.02, 0, .linear)]
+            $0.look = [fx("colorGrade", ["exposure": -0.3, "contrast": 0.1, "saturation": -0.12, "temperature": 0.08, "blacks": 0.15]), grain]; $0.overlays = [Overlay("Dust", 0.6)]; $0.edges = [corners]
+            $0.letterbox = 0.02; $0.shutterAngle = 150; $0.frameRate = 24; $0.width = 1800; $0.height = 1080; $0.fadeIn = 0.5; $0.fadeOut = 1.2; $0.defaultDuration = 24
+        },
+        style("Fan Edit Drop 3D", exclusive, "The same beat pattern with 3D turns: shattering glass, cubes, rooms, doors and flying tiles.", [2, 1.2, 1.4], [.cut: 1], length: 0.4) {
+            $0.phrase = spacePattern; $0.motions = [zoom(1, 1.08, .linear), zoom(1.08, 1, .linear)]
+            $0.look = color("Crisp") + [fx("colorGrade", ["exposure": -0.12, "contrast": 0.08])]; $0.overlays = [Overlay("Dust", 0.4)]; $0.edges = [corners]
+            $0.shutterAngle = 150; $0.fadeIn = 0.4; $0.fadeOut = 1; $0.defaultDuration = 22
+        },
         style("Cinematic Character", exclusive, "Slow, weighty portraits with film colour and bars.", [2.4, 1.6, 2.8], [.crossfade: 0.3, .dipToBlack: 0.15, .cut: 0.55], length: 0.6) {
             $0.averageSpeed = 0.6; $0.motions = [zoom(1, 1.12), zoom(1.12, 1)]; $0.framing = Framing(zoomsToSubject: true); $0.interpolation = .opticalFlow; $0.shutterAngle = 180; $0.letterbox = 0.09
             $0.look = color("Blockbuster") + [fx("halation"), grain]; $0.overlays = [Overlay("Dust", 0.5)]; $0.edges = [corners]; $0.beatHits = [BeatHit(.zoom, 0.4, every: 4, decay: 0.6)]; $0.fadeIn = 0.8; $0.fadeOut = 1.5

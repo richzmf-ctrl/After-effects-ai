@@ -32,7 +32,7 @@ def translate(text):
 source = "#include \"%s\"\nnamespace metal {}\n" % (here / "metal_shim.h")
 source += translate((shaders / "ShaderCommon.h").read_text().replace("#pragma once", ""))
 names = {}
-for f in ["Shaders.metal", "Effects.metal"]:
+for f in ["Shaders.metal", "Effects.metal", "Transitions.metal"]:
     text = (shaders / f).read_text()
     source += "\n#line 1 \"%s\"\n" % f + translate(text)
     for macro, n in re.findall(r"^\s*(FX2?)\((\w+)\)", text, re.M):

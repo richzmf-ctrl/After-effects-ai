@@ -8,6 +8,13 @@ public struct ResolvedEffect: Equatable, Sendable {
     public var isIdentity: Bool {
         if type == "shake" { return self["amplitude"] == 0 && self["rotation"] == 0 }
         if type == "vortex" { return self["angle"] == 0 && self["pull"] == 0 }
+        // Cropping to the frame has happened by the time effects run; only the bars are left to draw.
+        if type == "frameCrop" { return self["sides"] == 0 && self["ends"] == 0 }
+        if type == "slantedPanel" { return self["width"] >= 1 && self["position"] == 0 }
+        if type == "deepBloom" { return self["intensity"] == 0 }
+        if type == "pixelate" { return self["size"] <= 1 }
+        if type == "kaleidoscope" { return self["mix"] == 0 }
+        if type == "motionTile" { return self["scale"] == 1 && self["offsetX"] == 0 && self["offsetY"] == 0 && self["rotation"] == 0 }
         guard let first = EffectCatalog[type]?.parameters.first?.id else { return true }
         let strengths: Set = ["amount", "intensity", "progress", "length", "radius", "amplitude", "opacity", "shutter"]
         guard strengths.contains(first) || ["swirl", "spinBlur"].contains(type) else { return false }
@@ -37,6 +44,11 @@ public struct ResolvedLight: Equatable, Sendable {
     }
 }
 
+/// Part of a picture: corner and size, 0…1.
+public struct UnitRect: Equatable, Sendable {
+    public var x, y, width, height: Double
+}
+
 /// Everything a renderer needs for one layer at one instant.
 public struct ResolvedLayer: Equatable, Sendable {
     public var layer: Layer
@@ -58,12 +70,14 @@ public struct ResolvedLayer: Equatable, Sendable {
     public var objectRotation = (x: 0.0, y: 0.0)
     /// Distance from the camera, for ordering 3D layers.
     public var depth = 0.0
+    /// The part of the source that is used as the layer's picture; nil is all of it.
+    public var crop: UnitRect?
     /// Set only when the matte layer is itself active at this frame.
     public var matte: ResolvedMatte?
 
     public static func == (a: Self, b: Self) -> Bool {
         a.layer == b.layer && a.sourceTime == b.sourceTime && a.contentWidth == b.contentWidth && a.contentHeight == b.contentHeight && a.matrices == b.matrices && a.opacity == b.opacity
-            && a.effects == b.effects && a.masks == b.masks && a.lights == b.lights && a.defocus == b.defocus && a.objectRotation == b.objectRotation && a.depth == b.depth && a.matte == b.matte
+            && a.effects == b.effects && a.masks == b.masks && a.lights == b.lights && a.defocus == b.defocus && a.objectRotation == b.objectRotation && a.depth == b.depth && a.crop == b.crop && a.matte == b.matte
     }
 }
 
@@ -147,9 +161,10 @@ public struct FrameEvaluator: Sendable {
     }
 
     /// Layer-space → comp-space mapping including parents and, for 3D layers, the camera.
-    public func matrix(_ layer: Layer, in comp: Composition, frame: Double) -> Homography {
-        let (w, h) = contentSize(layer, comp)
-        let place = framing(layer, comp, w, h), cx = Double(comp.width) / 2, cy = Double(comp.height) / 2
+    /// `cropped` layers are exactly as large as the frame.
+    public func matrix(_ layer: Layer, in comp: Composition, frame: Double, cropped: Bool = false) -> Homography {
+        let (w, h) = contentSize(layer, comp), cx = Double(comp.width) / 2, cy = Double(comp.height) / 2
+        let place = cropped ? Affine.translate(-cx, -cy) : framing(layer, comp, w, h)
         guard layer.is3D else {
             var m = place.then(local(layer, frame, comp))
             for p in parents(layer, comp) { m = m.then(local(p, frame, comp)) }
@@ -168,6 +183,15 @@ public struct FrameEvaluator: Sendable {
             cropY = min(max((0.5 - layer.focusY) * h, -oy), oy)
         }
         return .translate(-w / 2 + cropX, -h / 2 + cropY)
+    }
+
+    /// What “Crop to Frame” leaves of footage that is larger than the frame.
+    private func frameCrop(_ layer: Layer, _ comp: Composition, _ w: Double, _ h: Double, at f: Double) -> UnitRect? {
+        let cw = Double(comp.width), ch = Double(comp.height)
+        guard w >= cw, h >= ch, w > cw + 0.5 || h > ch + 0.5,
+              layer.effects.contains(where: { $0.type == "frameCrop" && $0.enabled && value(layer, .effect($0.id, "toFrame"), at: f, in: comp) >= 0.5 }) else { return nil }
+        let corner = framing(layer, comp, w, h).apply(0, 0)
+        return UnitRect(x: (-cw / 2 - corner.x) / w, y: (-ch / 2 - corner.y) / h, width: cw / w, height: ch / h)
     }
 
     private func parents(_ layer: Layer, _ comp: Composition) -> [Layer] {
@@ -251,16 +275,18 @@ public struct FrameEvaluator: Sendable {
         var opacity = min(max(value(layer, .transform(.opacity), at: f, in: comp) / 100, 0), 1)
         if case .composition(let id) = layer.content, id == comp.id { opacity = 0 }
         guard opacity > 0 else { return nil }
-        let (w, h) = contentSize(layer, comp)
+        var (w, h) = contentSize(layer, comp)
+        let crop = frameCrop(layer, comp, w, h, at: f)
+        if crop != nil { w = Double(comp.width); h = Double(comp.height) }
 
-        var matrices = [matrix(layer, in: comp, frame: frame)]
+        var matrices = [matrix(layer, in: comp, frame: frame, cropped: crop != nil)]
         if layer.motionBlur, layer.shutterAngle > 0, motionBlurSamples > 1 {
             let span = layer.shutterAngle / 360, phase = layer.shutterPhase / 360
             // Centred shutter; clamped so blur never samples past the layer's own cut.
             let all = (0..<motionBlurSamples).map { i -> Homography in
                 let o = (Double(i) / Double(motionBlurSamples - 1) - 0.5) * span + phase
                 let t = min(max(frame + o, Double(layer.startFrame)), Double(layer.endFrame) - 0.001)
-                return matrix(layer, in: comp, frame: t)
+                return matrix(layer, in: comp, frame: t, cropped: crop != nil)
             }
             if all.contains(where: { $0 != matrices[0] }) { matrices = all }
         }
@@ -277,14 +303,22 @@ public struct FrameEvaluator: Sendable {
                 ResolvedEffect(type: e.type, values: Dictionary(uniqueKeysWithValues: e.parameters.keys.map { ($0, value(layer, .effect(e.id, $0), at: f, in: comp)) }), resource: e.resource)
             },
             matte: matte)
-        out.objectRotation = turn
+        out.objectRotation = turn; out.crop = crop
         out.masks = layer.masks.map { m in
             func v(_ p: Mask.Property) -> Double { value(layer, .mask(m.id, p), at: f, in: comp) }
             return ResolvedMask(shape: m.shape, mode: m.mode, centerX: v(.centerX), centerY: v(.centerY), width: v(.width), height: v(.height),
                                 feather: max(0, v(.feather)), expansion: v(.expansion), opacity: min(max(v(.opacity), 0), 1), inverted: m.inverted, points: m.points)
         }
+        if let c = crop {
+            // Masks are drawn on the whole picture.
+            for k in out.masks.indices {
+                out.masks[k].centerX = (out.masks[k].centerX - c.x) / c.width; out.masks[k].centerY = (out.masks[k].centerY - c.y) / c.height
+                out.masks[k].width /= c.width; out.masks[k].height /= c.height
+                out.masks[k].feather /= max(c.width, c.height); out.masks[k].expansion /= max(c.width, c.height)
+            }
+        }
         if layer.is3D {
-            let cam = camera(comp, frame), plane = Matrix4(framing(layer, comp, w, h)).then(world(layer, frame, comp))
+            let cam = camera(comp, frame), plane = Matrix4(crop != nil ? .translate(-w / 2, -h / 2) : framing(layer, comp, w, h)).then(world(layer, frame, comp))
             out.depth = plane.then(cam.view).apply(w / 2, h / 2, 0).z
             // Behind the eye.
             guard out.depth > 1 else { return nil }

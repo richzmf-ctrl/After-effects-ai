@@ -75,6 +75,49 @@ import Testing
         #expect(abs((bp.transitions.first?.length ?? 0) - 15) <= 7)
     }
 
+    @Test func findsStreakedAndOrganicTransitions() {
+        let a = Scene(seed: 21), b = Scene(seed: 22), still = [AnalysisFrame](repeating: a.frame(), count: 24), next = [AnalysisFrame](repeating: b.frame(), count: 24)
+        /// Zoom blur: the same picture at many sizes on top of each other.
+        func burst(_ s: Scene, _ amount: Double, _ lift: Double) -> AnalysisFrame {
+            let parts = (0..<9).map { s.frame(scale: 1 + amount * Double($0) / 8, lift: lift) }
+            return AnalysisFrame(width: 90, height: 160, rgba: (0..<parts[0].rgba.count).map { p in UInt8(parts.reduce(0) { $0 + Int($1.rgba[p]) } / 9) })
+        }
+        var bp = analyse(still + [burst(a, 0.3, 0), burst(a, 0.9, 0.05), burst(b, 0.9, 0.3), burst(b, 0.4, 0.15), burst(b, 0.12, 0.05)] + next)
+        #expect(bp.transitions.map(\.kind) == [.zoomBurst], "\(bp.transitions)")
+        #expect(abs((bp.transitions.first?.frame ?? 0) - 26) <= 1)
+
+        /// Every pixel shows one of the two scenes; `order` says when it changes, 0…1.
+        func wipe(_ order: (Double, Double) -> Double) -> ReferenceBlueprint {
+            let x = a.frame(), y = b.frame()
+            let mid = (1...8).map { j -> AnalysisFrame in
+                var o = x
+                for q in 0..<160 { for p in 0..<90 where order(Double(p) / 90, Double(q) / 160) < Double(j) / 9 { for c in 0..<3 { let k = (q * 90 + p) * 4 + c; o.rgba[k] = y.rgba[k] } } }
+                return o
+            }
+            return analyse(still + mid + next)
+        }
+        bp = wipe { x, _ in x }
+        #expect(bp.transitions.map(\.kind) == [.linearWipe] && abs(bp.transitions[0].angle) < 12, "\(bp.transitions)")
+        bp = wipe { 0.5 + 0.28 * sin($0 * 9 + 2 * cos($1 * 7)) + 0.22 * cos($1 * 11 + 1) }
+        #expect(bp.transitions.map(\.kind) == [.liquid], "\(bp.transitions)")
+
+        // Two blended frames are a quick dissolve; one may just come from a change of frame rate.
+        bp = analyse(still + [blend(a.frame(), b.frame(), 0.33), blend(a.frame(), b.frame(), 0.67)] + next)
+        #expect(bp.transitions.map(\.kind) == [.crossfade], "\(bp.transitions)")
+        bp = analyse(still + [blend(a.frame(), b.frame(), 0.5)] + next)
+        #expect(bp.transitions.map(\.kind) == [.cut], "\(bp.transitions)")
+    }
+
+    @Test func darkScenesAreNotFadesToBlack() {
+        // A cut between two dim scenes, and a real dip between the same scenes.
+        let a = Scene(seed: 31), b = Scene(seed: 32), dim = 0.09
+        let cut = analyse((0..<24).map { a.frame(x: Double($0) * 0.003, gain: dim) } + (0..<24).map { b.frame(x: Double($0) * 0.003, gain: dim) })
+        #expect(cut.transitions.map(\.kind) == [.cut], "\(cut.transitions)")
+        let ramp = [0.75, 0.5, 0.25, 0.0, 0.0]
+        let dip = analyse((0..<24).map { _ in a.frame(gain: 0.3) } + ramp.map { a.frame(gain: 0.3 * $0) } + ramp.reversed().map { b.frame(gain: 0.3 * $0) } + (0..<24).map { _ in b.frame(gain: 0.3) })
+        #expect(dip.transitions.map(\.kind) == [.dipToBlack], "\(dip.transitions)")
+    }
+
     @Test func recoversZoomAndPanCurves() {
         let ease = SegmentCurve.easyEase
         let bp = analyse(shot(9, 40) { i, s in s.frame(x: 0.12 * ease.progress(Double(i) / 39), scale: 1 + 0.3 * ease.progress(Double(i) / 39)) })

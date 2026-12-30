@@ -68,13 +68,13 @@ public enum AutoEditor {
         let song = max(audio?.duration ?? 0, music?.duration ?? 0)
         var duration = max(1, min(o.duration ?? base.defaultDuration, 600))
         if song > 1 { duration = min(duration, song) }
-        let offset = song > 1 ? min(max(0, o.musicStart ?? bestStart(audio, duration: duration)), max(0, song - duration)) : 0
+        let offset = song > 1 ? min(max(0, o.musicStart ?? bestStart(audio, duration: duration, lead: base.phrase?.intro ?? 0.35)), max(0, song - duration)) : 0
         let heard = audio.map { window($0, from: offset, length: duration, sensitivity: o.beatSensitivity) }
 
         let plan = style.plan(duration: duration, audio: heard, seed: o.seed)
         let picks = choose(plan, assets: pool, seed: o.seed)
         var r = ReconstructionOptions()
-        r.matchColor = false; r.matchSpeed = false; r.includeText = false; r.includeLetterbox = false
+        r.matchColor = false; r.matchSpeed = false; r.includeText = false; r.includeLetterbox = false; r.includeSplits = false
         r.transitionStrength = style.transitionStrength
         var comp = Reconstructor.build(plan, assignments: picks, assets: assets.filter { $0.id != music?.id } + [music].compactMap { $0 }, audioAssetID: music?.id, options: r)
         comp.name = "\(base.name) edit"
@@ -82,6 +82,7 @@ public enum AutoEditor {
         notes.append("\(plan.shots.count) clip\(plan.shots.count == 1 ? "" : "s") from \(Set(picks.map(\.assetID)).count) file\(Set(picks.map(\.assetID)).count == 1 ? "" : "s"), \(joins) transition\(joins == 1 ? "" : "s").")
 
         dressClips(&comp, style, o, picks: picks, assets: pool, beats: heard?.beats ?? [])
+        Reconstructor.addSplits(to: &comp, plan, assets: pool)
         let hits = beatFrames(heard, plan)
         addRig(&comp, style, hits)
         addOverlays(&comp, style)
@@ -102,6 +103,10 @@ public enum AutoEditor {
             notes.append("No steady beat was found in the music, so the style's own rhythm was used.")
         } else {
             notes.append("No music was added, so the style's own rhythm was used.")
+        }
+        if let p = style.phrase, !p.steps.isEmpty {
+            let t = p.start(duration: duration, audio: heard)
+            notes.append(String(format: "A pattern of %d steps repeats every %.0f beats from %d:%04.1f on.", p.steps.count, p.beats, Int(t) / 60, t.truncatingRemainder(dividingBy: 60)))
         }
         if !style.beatHits.isEmpty { notes.append("\(hits.count) hits with \(style.beatHits.count) kinds of beat movement.") }
         if pool.contains(where: { $0.descriptors.isEmpty }) { notes.append("Some footage was not analysed, so its best moments could not be chosen.") }
@@ -125,6 +130,19 @@ public enum AutoEditor {
             let share = (total - cut) / total, f = max(0, o.transitionFrequency), wanted = min(1, f <= 1 ? share * f : share + (1 - share) * (f - 1))
             if share > 0 { s.transitions = s.transitions.mapValues { $0 / (total - cut) * wanted } }
             s.transitions["cut"] = 1 - (share > 0 ? wanted : 0)
+        }
+        if var p = s.phrase {
+            // Its rhythm belongs to the beat, so it only ever doubles or halves.
+            if o.clipLength > 1.41 { p = p.stretched(2) } else if o.clipLength < 0.71 { p = p.stretched(0.5) }
+            let f = max(0, o.transitionFrequency)
+            var kept = 0.0, seen = 0.0
+            for i in p.steps.indices {
+                p.steps[i].flash = min(1, p.steps[i].flash * k * o.glow)
+                if p.steps[i].kind == .cut { continue }
+                seen += 1
+                if f >= 1 || kept < (seen * f).rounded() { kept += 1 } else { p.steps[i].transition = TransitionKind.cut.rawValue }
+            }
+            s.phrase = p
         }
         // Velocity: distance from constant speed.
         let v = max(0, o.velocity) * (0.4 + 0.6 * k)
@@ -168,10 +186,10 @@ public enum AutoEditor {
 
     // MARK: Music
 
-    /// Puts the strongest drop about a third of the way in.
-    static func bestStart(_ a: AudioBlueprint?, duration: Double) -> Double {
+    /// Puts the strongest drop `lead` of the way in.
+    static func bestStart(_ a: AudioBlueprint?, duration: Double, lead: Double = 0.35) -> Double {
         guard let a, a.duration > duration + 2, let drop = a.drops.max(by: { $0.strength < $1.strength }) else { return 0 }
-        let wanted = drop.time - duration * 0.35
+        let wanted = drop.time - duration * lead
         guard wanted > 0 else { return 0 }
         // Begin on a beat, a hair early so its attack is heard.
         return max(0, (a.beats.min { abs($0 - wanted) < abs($1 - wanted) } ?? wanted) - 0.02)
@@ -347,7 +365,7 @@ public enum AutoEditor {
         if let z = moves.first(where: { $0.move == .zoom && $0.alternate }) { cover /= max(0.4, 1 - 0.1 * z.amount) }
         rig.transform.scale = rig.transform.scale.mapValues { $0 * cover }
         comp.layers.insert(rig, at: 0)
-        for k in comp.layers.indices where comp.layers[k].referenceShot != nil { comp.layers[k].parentID = rig.id }
+        for k in comp.layers.indices where comp.layers[k].referenceShot != nil || comp.layers[k].name.hasSuffix(Reconstructor.splitSuffix) { comp.layers[k].parentID = rig.id }
     }
 
     /// Index above the last clip.

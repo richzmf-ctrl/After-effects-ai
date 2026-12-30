@@ -39,24 +39,28 @@
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| 113 effects in 12 suites | Tested | Each one has to change a moving test picture on the GPU. Whether it looks good was not measured |
-| 37 transitions, 387 transition presets | Tested | Engine tests for every kind; pictures for some |
+| 125 effects in 13 suites | Tested | Each one has to change a moving test picture on the GPU. Whether it looks good was not measured |
+| 64 transitions in three levels (simple, advanced, 3D), 663 transition presets | Tested | Every kind has to leave both clips untouched outside its own time and look different from a cut in the middle. The presets are the 64 kinds in several directions, speeds and strengths |
+| Moving previews in the transition browser | Not device-tested | Still pictures if Reduce Motion is on |
 | Velocity, shake and colour presets | Tested | 117, 126 and 126. **These are variations of 13, 14 and 42 recipes** |
 | Optical-flow slow motion, vector motion blur | Experimental | Uses Apple's flow on a device and the app's own in the simulator. Fast or overlapping movement can tear |
 | `.cube` LUTs | Tested | 3D tables only |
 | ZMF Enhance: upscale 2×, denoise, sharpen, deblock | Tested | Conventional image processing, **not AI** |
 | Face restoration, AI upscaling, depth from a picture | Not implemented | Needs a licensed local model |
 
-Targets from the brief not reached: 500 effects (113), 1000 transition presets (387), 250 velocity, shake and colour presets each. [Every effect with its settings](Documentation/REGISTRY.md).
+Targets from the brief not reached: 500 effects (125), 1000 transition presets (663), 250 velocity, shake and colour presets each. [Every effect with its settings](Documentation/REGISTRY.md).
 
 ## Automatic editing
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Auto editor: 9 core and 21 exclusive styles | Tested | Every style builds an edit that renders. Styles follow the brief's descriptions; they were not compared with anyone's templates |
+| Auto editor: 9 core and 23 exclusive styles | Tested | Every style builds an edit that renders. Styles follow the brief's descriptions; they were not compared with anyone's templates |
+| Beat patterns: a repeating series of transitions counted from the drop, as in "Fan Edit Drop" and "Fan Edit Drop 3D" | Tested | Needs a clear beat to fit the music. Without music it uses the style's own tempo |
+| Split screen on a beat, with the previous clip still running | Tested | |
+| Learning a beat pattern from a reference video | Experimental | Finds patterns of 4 to 32 beats if the edit really repeats itself. Tried on one real edit and on generated ones |
 | Controls: intensity, shake, glow, velocity, transitions, beats, blur, colour, length, aspect, seed, subject, quality | Tested | |
 | Beats, tempo, drops | Tested | On generated music at 90 to 174 BPM, not on commercial songs |
-| ZMF EditDNA: cuts, transitions, zoom, pan, shake, speed, colour, some effects, text, beats | Experimental | Accurate on generated videos. Real edits with heavy effects will be read less well |
+| ZMF EditDNA: cuts, transitions, zoom, pan, shake, speed, colour, some effects, text, beats | Experimental | Accurate on generated videos. On the one real edit it was tried on, it found the cuts, zoom bursts, whips, spins, ink wipes and dissolves; it can't tell a split screen from a cut, and has no way yet to recognise most 3D transitions |
 | EditDNA rebuild, side-by-side comparison, match score, `.zmfdna` file | Tested | The score comes from analysing the rebuilt video |
 | Style Workshop, `.zmfstyle` | Tested | The editor screens are not device-tested |
 | Assistant | Partial | A fixed command parser. It refuses what it doesn't understand. **It is not a language model.** On iOS 26 with Apple Intelligence, Apple's on-device model can reword a request into a known command |

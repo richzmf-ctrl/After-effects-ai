@@ -2,7 +2,7 @@ import Foundation
 
 /// Parameter order here is the order of `p[]` in `fx_<id>` (MetalShaders).
 enum EffectSuites {
-    static let all: [EffectDescriptor] = deepBloom + sapphireFX + continuumFX + motionBlurPro + timeWarpPro + cinematicLooks + filmLab + analogSignal + glitchFX + twitchFX + opticalLights + enhance
+    static let all: [EffectDescriptor] = deepBloom + sapphireFX + continuumFX + motionBlurPro + timeWarpPro + cinematicLooks + filmLab + analogSignal + glitchFX + twitchFX + opticalLights + transitionStudio + enhance
 
     private typealias P = ParameterSpec
     private static func e(_ id: String, _ title: String, _ suite: String, _ category: String, _ summary: String, needs: EffectDescriptor.Input = .nothing, _ p: [ParameterSpec]) -> EffectDescriptor {
@@ -73,9 +73,9 @@ enum EffectSuites {
             e("prism", "Prism", s, "Distort", "Overlapping copies as if seen through cut glass.", [
                 P("amount", "Spread", 0...0.5, 0.1), P("facets", "Copies", 3...8, 3), P("rotation", "Rotation", -180...180, 0), P("clear", "Clear centre", 0...1, 0.15)]),
             e("kaleidoscope", "Kaleidoscope", s, "Distort", "Repeats a wedge around the centre.", [
-                P("segments", "Segments", 2...16, 6), P("rotation", "Rotation", -180...180, 0)]),
+                P("segments", "Segments", 2...16, 6), P("rotation", "Rotation", -180...180, 0), P("mix", "Amount", 0...1, 1)]),
             e("motionTile", "Motion Tile", s, "Distort", "Mirrored tiling, so moves never reveal an edge.", [
-                P("scale", "Zoom out", 1...8, 1), P("offsetX", "Offset X", -4...4, 0), P("offsetY", "Offset Y", -4...4, 0)]),
+                P("scale", "Zoom out", 1...8, 1), P("offsetX", "Offset X", -4...4, 0), P("offsetY", "Offset Y", -4...4, 0), P("rotation", "Rotation", -360...360, 0)]),
             e("chromaticAberration", "Chromatic Aberration", s, "Distort", "Colour fringes that grow towards the edges.", [
                 P("amount", "Amount", 0...0.1, 0.01)]),
             e("rgbSplit", "RGB Separation", s, "Distort", "Slides red and blue apart.", [
@@ -328,6 +328,37 @@ enum EffectSuites {
                 P("intensity", "Intensity", 0...3, 1), P("x1", "Start X", -0.5...1.5, 0.05), P("y1", "Start Y", -0.5...1.5, 0.55), P("x2", "End X", -0.5...1.5, 0.95),
                 P("y2", "End Y", -0.5...1.5, 0.4), P("width", "Width", 1...80, 9, length: true), P("crackle", "Crackle", 0...4, 1), P("tintR", "Tint red", 0...2, 0.4),
                 P("tintG", "Tint green", 0...2, 0.7), P("tintB", "Tint blue", 0...2, 1.8)]),
+        ]
+    }()
+
+    private static let transitionStudio: [EffectDescriptor] = {
+        let s = "ZMF Transition Studio", t = "Transition"
+        func progress() -> ParameterSpec { P("progress", "Progress", 0...1, 0) }
+        return [
+            e("frameCrop", "Crop to Frame", s, "Perspective", "Cuts a clip to the visible frame before its other effects, so wipes, tiles and 3D turns line up with the edges of the picture. Can add bars at the sides or at top and bottom.", [
+                P("toFrame", "Crop to frame", 0...1, 1), P("sides", "Side bars", 0...0.5, 0.12), P("ends", "Top and bottom bars", 0...0.5, 0), P("softness", "Softness", 0...1, 0), P("fill", "Black bars", 0...1, 1)]),
+            e("slantedPanel", "Slanted Panel", s, "Perspective", "Shows a slanted strip of the layer with bright edges, for split screens.", [
+                P("width", "Width", 0...1, 0.5), P("angle", "Slant", -90...90, 12), P("position", "Position", -2...2, 0), P("line", "Edge line", 0...40, 6, length: true), P("shine", "Edge brightness", 0...1, 0.9)]),
+            e("liquidWipe", "Liquid Reveal", s, t, "Drops of ink grow and merge until they fill the frame.", [
+                progress(), P("size", "Drop size", 40...1200, 420, length: true), P("softness", "Edge softness", 0...1, 0.05), P("sheen", "Edge light", 0...1, 0.7)]),
+            e("shapeWipe", "Shape Wipe", s, t, "Closes to a star, heart, hexagon or diamond.", [
+                progress(), P("shape", "Shape (0 star, 1 heart, 2 hexagon, 3 diamond)", 0...3, 0), P("turn", "Turn", -360...360, 60), P("softness", "Softness", 0...1, 0.02)]),
+            e("lightWipe", "Light Sweep", s, t, "A bar of light passes and takes the picture with it.", [
+                progress(), P("angle", "Angle", -180...180, 0), P("width", "Glow width", 0...0.5, 0.09), P("glow", "Glow", 0...2, 1), P("hue", "Hue", 0...1, 0.08)]),
+            e("panelSlide", "Sliding Strips", s, t, "Strips slide away in alternating directions.", [
+                progress(), P("count", "Strips", 1...24, 6), P("angle", "Angle", -180...180, 90), P("stagger", "One after another", 0...3, 0.8)]),
+            e("paperRip", "Paper Tear", s, t, "The picture tears in two; the halves drift apart.", [
+                progress(), P("angle", "Angle", -180...180, 70), P("roughness", "Roughness", 0...1, 0.35), P("edge", "Paper edge", 0...120, 26, length: true)]),
+            e("pageCurl", "Page Curl", s, t, "The layer rolls up like a page.", [
+                progress(), P("angle", "Angle", -180...180, 25), P("radius", "Roll size", 0.02...0.6, 0.2)]),
+            e("doorSwing", "Swinging Doors", s, t, "Two halves swing open in 3D.", [
+                progress(), P("vertical", "Top and bottom", 0...1, 0), P("depth", "Lens distance", 0.6...6, 1.4)]),
+            e("tileTurn", "Turning Tiles", s, t, "Tiles or strips turn in 3D, one after another.", [
+                progress(), P("columns", "Columns", 1...24, 5), P("rows", "Rows", 1...24, 8), P("order", "Order", -180...180, 45), P("arrives", "Second half of the turn", 0...1, 0)]),
+            e("shatter", "Shatter", s, t, "Breaks like glass; the pieces fly towards the viewer.", [
+                progress(), P("pieces", "Pieces across", 2...9, 6), P("force", "Force", 0...4, 1.2), P("spin", "Spin", 0...720, 160), P("x", "Impact X", 0...1, 0.5), P("y", "Impact Y", 0...1, 0.45)]),
+            e("tunnel", "Tunnel", s, "Distort", "Opens the picture into a rushing tunnel lined with itself.", [
+                P("amount", "Amount", 0...1, 0.8), P("speed", "Speed", -6...6, 1.5), P("twist", "Twist", -4...4, 1)]),
         ]
     }()
 

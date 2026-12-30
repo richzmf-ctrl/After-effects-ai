@@ -30,10 +30,12 @@ struct FrameMetrics: Sendable {
     /// Gradient anisotropy 0…1 and the direction of least gradient (blur axis, degrees).
     var anisotropy = 0.0, blurAngle = 0.0
     var sharpness = 0.0
+    /// Streaks pointing away from the middle (towards 1, zoom blur) or running round it (towards −1, spin blur); about 0 in ordinary pictures.
+    var radial = 0.0
     /// Edge-to-centre luma ratio.
     var cornerRatio = 1.0
     var halo = 0.0
-    var topBar = 0, bottomBar = 0
+    var topBar = 0, bottomBar = 0, leftBar = 0, rightBar = 0
     var thumb: Plane
 }
 
@@ -121,24 +123,35 @@ struct FrameAnalyzer {
     }
 
     private func gradients(_ p: Plane, _ m: inout FrameMetrics) {
-        var xx: Float = 0, yy: Float = 0, xy: Float = 0, lap: Float = 0
-        let w = p.w
-        for y in 1..<(p.h - 1) { for x in 1..<(w - 1) {
+        var xx: Float = 0, yy: Float = 0, xy: Float = 0, lap: Float = 0, out: Float = 0, round: Float = 0, level: Float = 0, ring: Float = 0
+        let w = p.w, h = p.h, cx = Float(w - 1) / 2, cy = Float(h - 1) / 2, clear = Float(min(w, h)) * 0.12
+        // Black bars would count as strong level edges.
+        let mx = max(1, w / 20), my = max(1, h / 20)
+        for y in my..<(h - my) { for x in mx..<(w - mx) {
             let i = y * w + x
             let gx = p.v[i + 1] - p.v[i - 1], gy = p.v[i + w] - p.v[i - w]
             xx += gx * gx; yy += gy * gy; xy += gx * gy
             let cross: Float = p.v[i - 1] + p.v[i + 1] + p.v[i - w] + p.v[i + w]
             lap += abs(4 * p.v[i] - cross)
+            let dx = Float(x) - cx, dy = Float(y) - cy, r2 = dx * dx + dy * dy
+            guard r2 > clear * clear else { continue }
+            let along = gx * dx + gy * dy, across = gy * dx - gx * dy
+            out += along * along / r2; round += across * across / r2; level += dx * dx / r2; ring += 1
         } }
         let tr = xx + yy
         guard tr > 1e-6 else { return }
         let d = ((xx - yy) * (xx - yy) + 4 * xy * xy).squareRoot()
         m.anisotropy = Double(d / tr)
+        if out + round > 1e-6 {
+            // A plain sideways blur also has more gradient on one side of this balance; take away what it explains.
+            let plain = (2 * level / max(ring, 1) - 1) * (yy - xx) / tr
+            m.radial = Double((round - out) / (round + out) - plain)
+        }
         // Dominant gradient direction is across the blur; the blur axis is normal to it.
         var deg = Double(0.5 * atan2(2 * xy, xx - yy)) * 180 / .pi + 90
         if deg > 90 { deg -= 180 }
         m.blurAngle = deg
-        m.sharpness = Double(lap / tr.squareRoot()) / Double(p.v.count).squareRoot()
+        m.sharpness = Double(lap / tr.squareRoot()) / Double((w - 2 * mx) * (h - 2 * my)).squareRoot()
     }
 
     /// Least-squares shift that best maps blue-channel structure onto red.
@@ -174,7 +187,9 @@ struct FrameAnalyzer {
     private func vignetteAndHalo(_ p: Plane, _ m: inout FrameMetrics) {
         var c: Float = 0, cn: Float = 0, e: Float = 0, en: Float = 0
         for y in stride(from: 0, to: p.h, by: 2) { for x in stride(from: 0, to: p.w, by: 2) {
-            let u = (Float(x) / Float(p.w) - 0.5) * 2, v = (Float(y) / Float(p.h) - 0.5) * 2, d = u * u + v * v
+            let u = (Float(x - m.leftBar) / Float(p.w - m.leftBar - m.rightBar) - 0.5) * 2, v = (Float(y - m.topBar) / Float(p.h - m.topBar - m.bottomBar) - 0.5) * 2, d = u * u + v * v
+            // Bars are not a vignette.
+            guard abs(u) <= 1, abs(v) <= 1 else { continue }
             if d < 0.25 { c += p.v[y * p.w + x]; cn += 1 } else if d > 1.4 { e += p.v[y * p.w + x]; en += 1 }
         } }
         if cn > 0, en > 0, c > 0 { m.cornerRatio = Double((e / en) / (c / cn)) }
@@ -195,6 +210,11 @@ struct FrameAnalyzer {
         func black(_ y: Int) -> Bool { p.v[(y * p.w)..<((y + 1) * p.w)].allSatisfy { $0 < 0.035 } }
         while m.topBar < p.h / 3, black(m.topBar) { m.topBar += 1 }
         while m.bottomBar < p.h / 3, black(p.h - 1 - m.bottomBar) { m.bottomBar += 1 }
+        // Specks of dust may lie on top of bars added in the edit.
+        let rows = m.topBar..<(p.h - m.bottomBar), allowed = rows.count / 30
+        func dark(_ x: Int) -> Bool { rows.reduce(0) { $0 + (p.v[$1 * p.w + x] < 0.035 ? 0 : 1) } <= allowed }
+        while m.leftBar < p.w / 3, dark(m.leftBar) { m.leftBar += 1 }
+        while m.rightBar < p.w / 3, dark(p.w - 1 - m.rightBar) { m.rightBar += 1 }
     }
 }
 

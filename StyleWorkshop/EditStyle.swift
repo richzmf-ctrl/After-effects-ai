@@ -4,7 +4,7 @@ import Foundation
 public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
     public static let fileExtension = "zmfstyle"
     public static let readableExtensions: Set = [fileExtension, "zmstyle"]
-    public static let currentVersion = 2
+    public static let currentVersion = 3
 
     public struct EffectHabit: Codable, Equatable, Sendable {
         public var type: String
@@ -96,6 +96,10 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
     public var fadeIn = 0.0, fadeOut = 0.0
     public var defaultDuration = 15.0
 
+    // Version 3.
+    /// Transitions on fixed beats after the drop. The clip lengths and shares above then apply to the opening only.
+    public var phrase: Phrase?
+
     public init(name: String, category: String, clipLengths: [Double], transitions: [String: Double]) {
         self.name = name; self.category = category; self.clipLengths = clipLengths; self.transitions = transitions
     }
@@ -129,6 +133,16 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
         }
         frameRate = bp.frameRate
         (width, height) = Reconstructor.outputSize(bp)
+        if let p = Phrase(learnedFrom: bp) {
+            phrase = p
+            // What came before the pattern becomes the opening.
+            let begins = Int(p.intro * Double(bp.frameCount)) + 1
+            let calm = bp.shots.filter { $0.endFrame <= begins }, joins = bp.transitions.filter { $0.frame < begins }
+            if calm.count > 1 {
+                clipLengths = calm.map { Double($0.length) / bp.frameRate }
+                transitions = joins.reduce(into: [:]) { $0[$1.kind.rawValue, default: 0] += 1 / Double(joins.count) }
+            }
+        }
     }
 
     /// Weighted equally; the first style sets the output format.
@@ -153,6 +167,7 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
         out.look = weave(s.map(\.look)).reduce(into: []) { acc, h in if !acc.contains(where: { $0.type == h.type }) { acc.append(h) } }
         out.edges = weave(s.map(\.edges)).reduce(into: []) { acc, h in if !acc.contains(where: { $0.type == h.type }) { acc.append(h) } }
         out.overlays = weave(s.map(\.overlays)).reduce(into: []) { acc, h in if !acc.contains(where: { $0.particles == h.particles }) { acc.append(h) } }
+        out.phrase = s.lazy.compactMap(\.phrase).first
         let colors = s.compactMap(\.color)
         out.color = colors.isEmpty ? nil : ColorStats.average(colors.map { ($0, 1) })
         return out
@@ -190,6 +205,7 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
         else if has("dark", "fantasy", "horror") { c.mean = [0.24, 0.23, 0.27]; c.std = [0.19, 0.18, 0.20] }
         else if has("black and white", "monochrome", "noir") { habit("colorGrade", ["saturation": -1, "contrast": 0.2]) }
         s.color = c == ColorStats() ? nil : c
+        if has("fan edit", "recreation", "beat drop", "on the drop", "instagram") { s.phrase = EditStyle.dropPattern; s.defaultDuration = 22 }
         if has("percy") { s.category = "Percy Jackson-inspired edits" } else if has("minecraft") { s.category = "Minecraft SMP edits" } else if has("christmas") { s.category = "Christmas edits" }
         if has("landscape", "youtube", "widescreen", "16:9") { s.width = 1920; s.height = 1080 }
         let total = s.transitions.values.reduce(0, +)
@@ -208,19 +224,25 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
         let lengths = clipLengths.filter { $0 > 0.1 }.isEmpty ? [1.0] : clipLengths.filter { $0 > 0.1 }
         let beats = audio?.beats ?? [], strong = Set((audio?.drops ?? []).map { Int($0.time * frameRate) })
 
+        // With a beat pattern, the free part ends where the pattern takes over.
+        let cues = phrase?.cues(duration: duration, audio: audio, frameRate: frameRate) ?? []
+        let limit = min(duration - 0.2, (cues.first?.time ?? .infinity) - 0.35)
         var cuts: [Int] = [], t = 0.0, i = 0
         while true {
             var next = t + lengths[i % lengths.count]
             if let d = strong.map({ Double($0) / frameRate }).first(where: { $0 > t + 0.2 && $0 < next + 0.4 }) { next = d }
             else if rng.unit() < beatSync, let b = beats.filter({ $0 > t + 0.15 }).min(by: { abs($0 - next) < abs($1 - next) }), abs(b - next) < 0.75 { next = b }
-            guard next < duration - 0.2 else { break }
+            guard next < limit else { break }
             cuts.append(Int((next * frameRate).rounded())); t = next; i += 1
         }
+        let free = cuts.count
+        cuts += cues.map { Int(($0.time * frameRate).rounded()) }
         let edges = [0] + cuts + [bp.frameCount]
         for k in 0..<(edges.count - 1) where edges[k + 1] > edges[k] {
             var s = ReferenceBlueprint.Shot(startFrame: edges[k], endFrame: edges[k + 1])
-            let n = Double(s.length - 1)
-            if !motions.isEmpty {
+            let n = Double(s.length - 1), cue = k > free ? cues[k - free - 1] : nil
+            // A picture between bars holds still, or the bars would move too.
+            if !motions.isEmpty, (cue?.step.bars ?? 0) == 0, (cue?.step.split ?? 0) == 0 {
                 let m = motions[k % motions.count]
                 s.motion.x = m.x.scaledTime(by: n); s.motion.y = m.y.scaledTime(by: n); s.motion.scale = m.scale.scaledTime(by: n); s.motion.rotation = m.rotation.scaledTime(by: n)
                 s.motion.confidence = 1
@@ -230,6 +252,11 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
                 s.speed = .init(profile: (0..<s.length).map { p[min(p.count - 1, $0 * p.count / s.length)] }, confidence: 1)
             }
             for e in effects where rng.unit() < e.frequency { s.effects.append(.init(type: e.type, parameters: e.parameters, confidence: 1)) }
+            if let q = cue?.step {
+                if q.split > 0.02 { s.effects.append(.init(type: Reconstructor.splitType, parameters: ["share": q.split, "wash": q.wash, "beat": cue!.beat * frameRate], confidence: 1)) }
+                if q.bars > 0 { s.effects.append(.init(type: "frameCrop", parameters: ["toFrame": 1, "sides": q.bars, "ends": 0], confidence: 1)) }
+                if q.flash > 0 { s.effects.append(.init(type: "exposureFlash", parameters: ["frame": 0, "amount": q.flash, "length": 1.3 * cue!.beat * frameRate], confidence: 1)) }
+            }
             if let color { s.color = color }
             bp.shots.append(s)
         }
@@ -238,13 +265,21 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
         let ordered = transitions.filter { $0.value > 0 }.sorted { $0.key < $1.key }, total = max(ordered.reduce(0) { $0 + $1.value }, 1e-9)
         var used: [String: Double] = [:]
         for k in bp.shots.indices.dropLast() {
+            if k >= free, k - free < cues.count {
+                let c = cues[k - free], f = bp.shots[k].endFrame, kind = c.step.split > 0.02 ? .cut : c.step.kind
+                // Neighbouring transitions may touch but not cross.
+                let room = min(k > free ? bp.shots[k].length / 2 : bp.shots[k].length - 1, k - free + 1 < cues.count ? bp.shots[k + 1].length / 2 : bp.shots[k + 1].length - 1)
+                let half = max(1, min(Int((c.step.length * c.beat * frameRate / 2).rounded()), room))
+                bp.transitions.append(.init(frame: f, kind: kind, startFrame: kind == .cut ? f : f - half, endFrame: kind == .cut ? f : f + half, angle: c.step.angle, confidence: 1))
+                continue
+            }
             let pick = ordered.map { ($0.key, $0.value / total * Double(k + 1) - used[$0.key, default: 0] + rng.unit() * 0.6) }.max { $0.1 < $1.1 }?.0 ?? "cut"
             used[pick, default: 0] += 1
             let kind = TransitionKind(rawValue: pick) ?? .cut
             let f = bp.shots[k].endFrame, half = max(1, Int(transitionLength * frameRate / 2))
-            let angles: [Double] = kind.family == .motion && kind != .whip && kind != .flip || kind == .linearWipe || kind == .blinds ? [0, 180, 90, -90] : [0, 180]
+            let angles = kind.isDirectional ? kind.directions : [0]
             bp.transitions.append(.init(frame: f, kind: kind, startFrame: kind == .cut ? f : f - half, endFrame: kind == .cut ? f : f + half,
-                                        angle: kind.isDirectional ? angles[Int(rng.unit() * Double(angles.count))] : 0, confidence: 1))
+                                        angle: angles.count > 1 ? angles[Int(rng.unit() * Double(angles.count))] : angles[0], confidence: 1))
         }
         return bp
     }
@@ -266,7 +301,7 @@ public struct EditStyle: Codable, Equatable, Sendable, Identifiable {
         }
         let s = try JSONDecoder().decode(EditStyle.self, from: data)
         guard s.width > 0, s.height > 0, s.width <= 16384, s.height <= 16384, s.frameRate > 0, s.frameRate <= 240, s.speedProfiles.allSatisfy({ !$0.isEmpty }),
-              s.beatHits.allSatisfy({ $0.every > 0 && $0.decay > 0 }), s.averageSpeed > 0 else {
+              s.beatHits.allSatisfy({ $0.every > 0 && $0.decay > 0 }), s.averageSpeed > 0, s.phrase?.isValid ?? true else {
             throw ProjectArchiveError.invalid("bad style values")
         }
         return s

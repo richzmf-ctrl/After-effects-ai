@@ -155,6 +155,7 @@ struct ReferenceWorkflowView: View {
 struct BlueprintSummary: View {
     let blueprint: ReferenceBlueprint, saveStyle: () -> Void
     @State private var showShots = false
+    @State private var phrase: Phrase?
     private var file: URL? { (try? Exchange.encode(dna: blueprint)).flatMap { ProjectSession.share("Edit.zmfdna", $0) } }
     var body: some View {
         let b = blueprint
@@ -163,8 +164,9 @@ struct BlueprintSummary: View {
             row("Clips", "\(b.shots.count)")
             row("Transitions", Dictionary(grouping: b.transitions, by: \.kind).sorted { $0.value.count > $1.value.count }.map { "\($0.value.count) \($0.key.title.lowercased())" }.joined(separator: ", ").nonEmpty ?? "None")
             row("Tempo", b.audio.map { $0.bpm > 0 ? "\(Int($0.bpm.rounded())) BPM (\(Int($0.bpmConfidence * 100))% confidence), \($0.drops.count) drop(s)" : "No steady beat" } ?? "No audio")
+            if let p = phrase { row("Beat pattern", "\(p.steps.count) steps that repeat every \(Int(p.beats)) beats. “Save as style” keeps them.") }
             row("Text", b.texts.isEmpty ? "None found" : "\(b.texts.count) item(s)")
-        }.font(.subheadline)
+        }.font(.subheadline).task(id: b) { phrase = Phrase(learnedFrom: b) }
         HStack(spacing: 4) { ForEach(Array(b.color.palette.enumerated()), id: \.offset) { _, c in RoundedRectangle(cornerRadius: 4).fill(Color(red: c.r, green: c.g, blue: c.b)).frame(height: 22) } }.accessibilityLabel("Color palette")
         DisclosureGroup("Clip details", isExpanded: $showShots) {
             LazyVStack(alignment: .leading, spacing: 8) {

@@ -6,8 +6,11 @@ import ZMFCore
 @MainActor @Observable final class EffectPreviewer {
     static let shared = EffectPreviewer()
     private(set) var images: [String: UIImage] = [:]
+    /// Short running previews of the transitions on screen.
+    private(set) var loops: [String: [UIImage]] = [:]
     @ObservationIgnored private var renderer: CompositionRenderer?
-    @ObservationIgnored private var queue: [(String, Project, Double)] = []
+    private struct Job { var key: String, project: Project, frames: [Double], loops = false }
+    @ObservationIgnored private var queue: [Job] = []
     @ObservationIgnored private var busy = false
 
     /// A night sky, hills, a bright disc and lettering: something for blurs, glows, edges and colour to work on.
@@ -49,24 +52,45 @@ import ZMFCore
     }
 
     func request(_ key: String, _ effects: [Effect], frame: Double = 22) {
-        guard images[key] == nil, !queue.contains(where: { $0.0 == key }) else { return }
+        guard images[key] == nil, !queue.contains(where: { $0.key == key }) else { return }
         var p = Self.scene.project
         if let i = p.main.index(of: Self.scene.layer) { p.main.layers[i].effects = effects }
-        queue.append((key, p, frame)); pump()
+        queue.append(Job(key: key, project: p, frames: [frame])); pump()
+    }
+
+    /// The night scene cut against a bright day, for transitions.
+    private static let pair: (project: Project, first: UUID, second: UUID) = {
+        var p = scene.project
+        func shape(_ k: ShapeSpec.Kind, _ w: Double, _ h: Double, _ x: Double, _ y: Double, _ c: RGBA) -> Layer {
+            var s = ShapeSpec(k); s.width = w; s.height = h; s.fill = c
+            var l = Layer(name: "Shape", content: .shape(s), startFrame: 30, durationFrames: 30)
+            l.transform.positionX = AnimatedValue(x); l.transform.positionY = AnimatedValue(y)
+            return l
+        }
+        let day = [Layer(name: "Sky", content: .solid(RGBA(0.98, 0.8, 0.55)), startFrame: 30, durationFrames: 30), shape(.rectangle, 260, 60, 0, 56, RGBA(0.2, 0.55, 0.6)),
+                   shape(.ellipse, 60, 60, -58, -26, RGBA(1, 0.97, 0.9)), shape(.rectangle, 26, 96, 28, 6, RGBA(0.86, 0.34, 0.3)), shape(.rectangle, 30, 66, 60, 20, RGBA(0.93, 0.5, 0.36)), shape(.rectangle, 24, 82, 92, 12, RGBA(0.7, 0.26, 0.34))]
+        p.main.layers += day
+        let second = p.precompose(Set(day.map(\.id)), name: "Day")!
+        p.main.layers[p.main.index(of: scene.layer)!].durationFrames = 30
+        return (p, scene.layer, second)
+    }()
+    static let loopFrames = Array(stride(from: 20.0, through: 42, by: 2))
+
+    static func sample(_ t: TransitionPreset) -> Project {
+        var p = pair.project
+        try? TransitionBuilder.apply(t.kind, to: &p.main, outgoing: pair.first, incoming: pair.second, frames: 18, angle: t.angle, strength: t.strength)
+        return p
     }
 
     func request(_ t: TransitionPreset) {
         let key = "transition." + t.name
-        guard images[key] == nil, !queue.contains(where: { $0.0 == key }) else { return }
-        var p = Self.scene.project, c = p.main
-        guard var a = c.layer(Self.scene.layer) else { return }
-        a.durationFrames = 30
-        var b = Layer(name: "Next", content: .solid(RGBA(0.85, 0.72, 0.5)), startFrame: 30, durationFrames: 30)
-        b.transform = a.transform
-        c.layers = [a, b]
-        try? TransitionBuilder.apply(t.kind, to: &c, outgoing: a.id, incoming: b.id, frames: 14, angle: t.angle, strength: t.strength)
-        p.main = c
-        queue.append((key, p, t.kind.overlaps ? 30 : 27)); pump()
+        guard loops[key] == nil, !queue.contains(where: { $0.key == key }) else { return }
+        queue.append(Job(key: key, project: Self.sample(t), frames: Self.loopFrames, loops: true)); pump()
+    }
+    /// Frees the pictures of a tile that has scrolled away.
+    func release(_ t: TransitionPreset) {
+        let key = "transition." + t.name
+        queue.removeAll { $0.key == key }; loops[key] = nil
     }
 
     /// One picture of a running preview; nothing is stored.
@@ -88,7 +112,9 @@ import ZMFCore
         guard !busy, let job = queue.popLast() else { return }
         busy = true
         Task {
-            images[job.0] = await draw(job.1, job.2, scale: 1)
+            var made: [UIImage] = []
+            for f in job.frames { if let i = await draw(job.project, f, scale: 1) { made.append(i) } }
+            if job.loops { loops[job.key] = made } else { images[job.key] = made.first }
             busy = false; pump()
         }
     }
@@ -101,11 +127,19 @@ struct EffectThumbnail: View {
     }
 }
 
+/// Plays the transition over and over; stands still in the middle of it when motion is reduced.
 struct TransitionThumbnail: View {
     let preset: TransitionPreset
+    @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
-        PreviewImage(image: EffectPreviewer.shared.images["transition." + preset.name]).onAppear { EffectPreviewer.shared.request(preset) }
+        let loop = EffectPreviewer.shared.loops["transition." + preset.name] ?? []
+        TimelineView(.animation(minimumInterval: 1 / 14, paused: still || loop.isEmpty)) { t in
+            PreviewImage(image: loop.isEmpty ? nil : loop[still ? loop.count / 2 : step(t.date, loop.count)])
+        }
+        .onAppear { EffectPreviewer.shared.request(preset) }.onDisappear { EffectPreviewer.shared.release(preset) }
     }
+    /// Rests on the first and last picture before starting again.
+    private func step(_ d: Date, _ n: Int) -> Int { min(max(Int(d.timeIntervalSinceReferenceDate * 14) % (n + 12) - 5, 0), n - 1) }
 }
 
 private struct PreviewImage: View {

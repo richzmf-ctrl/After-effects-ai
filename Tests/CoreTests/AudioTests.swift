@@ -34,6 +34,21 @@ import Testing
         #expect(a.drops.contains { abs($0.time - 8.2) < 0.5 }, "\(a.drops)")
     }
 
+    /// Talking can be as loud as the song that follows; the bass starting is the drop.
+    @Test func bassGivesTheDropAway() {
+        let rate = 22050.0, bpm = 120.0
+        var g = SplitMix(seed: 5)
+        var x: [Float] = []
+        for i in 0..<Int(rate * 24) {
+            let t = Double(i) / rate, beat = t.truncatingRemainder(dividingBy: 60 / bpm), voice = sin(t * 2638), hiss = 0.05 * (g.unit() - 0.5)
+            let talk: Double = 0.25 * voice * (0.6 + 0.4 * sin(t * 9))
+            let kick: Double = 0.5 * exp(-beat * 14) * sin(beat * 389.6)
+            x.append(Float(hiss + (t < 10 ? talk : kick + 0.1 * voice)))
+        }
+        let a = AudioAnalyzer.analyze(x, sampleRate: rate)
+        #expect(a.drops.contains { abs($0.time - 10) < 0.6 }, "\(a.drops)")
+    }
+
     @Test func fades() {
         let n = 22050 * 10
         let x = (0..<n).map { i -> Float in

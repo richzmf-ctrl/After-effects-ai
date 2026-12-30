@@ -219,7 +219,9 @@ actor CompositionRenderer {
         case .composition(let id):
             guard sc.depth < 8, let c = project.composition(id) else { return nil }
             let (w, h) = Self.outputSize(c, scale: s.scale)
-            return try await compose(cb, project, c, l.sourceTime * c.frameRate, s, width: w, height: h, depth: sc.depth + 1)
+            // Like a video, it holds its first and last picture; a transition may ask for a little more than there is.
+            let time = min(max(l.sourceTime * c.frameRate, 0), Double(max(c.durationFrames - 1, 0)))
+            return try await compose(cb, project, c, time, s, width: w, height: h, depth: sc.depth + 1)
         case .audio, .null, .adjustment, .camera, .light: return nil
         }
     }

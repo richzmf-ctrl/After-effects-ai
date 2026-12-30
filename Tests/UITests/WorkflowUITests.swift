@@ -32,6 +32,11 @@ final class WorkflowUITests: XCTestCase {
         }
     }
 
+    /// The list fills while files are still being read, and the app takes no taps until that is done.
+    private func waitForWork(_ timeout: Double = 120, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(find("activity").waitForNonExistence(timeout: timeout), "still busy", file: file, line: line)
+    }
+
     func testCreateEditAndExport() {
         app.launch(); shot("home")
         tap("newProject"); tap("create")
@@ -63,7 +68,7 @@ final class WorkflowUITests: XCTestCase {
 
     func testAutoEditorMakesAnEdit() {
         app.launchArguments = ["-seedAuto"]; app.launch()
-        wait(find("media-Clip B.mov"), 180, "seeding"); shot("auto-editor")
+        wait(find("media-Clip B.mov"), 180, "seeding"); waitForWork(); shot("auto-editor")
         tap("makeEdit", 60)
         wait(find("tab-properties"), 300, "auto-edit"); sleep(3); shot("auto-edit-timeline")
         app.descendants(matching: .any)["preview"].firstMatch.tap(); sleep(3); shot("auto-edit-playing")
@@ -80,7 +85,7 @@ final class WorkflowUITests: XCTestCase {
 
     func testRecreateReferenceEdit() {
         app.launchArguments = ["-seedReference"]; app.launch()
-        wait(find("media-Clip B.mov"), 180, "seeding")
+        wait(find("media-Clip B.mov"), 180, "seeding"); waitForWork()
         tap("analyze"); shot("analyzing")
         wait(find("Clip details"), 300, "analysis"); shot("blueprint")
         tap("match", 30); sleep(1)

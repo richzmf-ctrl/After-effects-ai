@@ -133,7 +133,7 @@ struct TransitionThumbnail: View {
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         let loop = EffectPreviewer.shared.loops["transition." + preset.name] ?? []
-        TimelineView(.animation(minimumInterval: 1 / 14, paused: still || loop.isEmpty)) { t in
+        SwiftUI.TimelineView(.animation(minimumInterval: 1 / 14, paused: still || loop.isEmpty)) { t in
             PreviewImage(image: loop.isEmpty ? nil : loop[still ? loop.count / 2 : step(t.date, loop.count)])
         }
         .onAppear { EffectPreviewer.shared.request(preset) }.onDisappear { EffectPreviewer.shared.release(preset) }

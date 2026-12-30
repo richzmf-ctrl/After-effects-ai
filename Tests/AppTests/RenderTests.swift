@@ -255,7 +255,7 @@ final class RenderTests: RenderTestCase {
     func testEveryTransitionPlays() async throws {
         executionTimeAllowance = 900
         let r = try renderer(), s = RenderSettings(scale: 1, motionBlurSamples: 4, flow: .fast), all = TransitionPreset.basics
-        var plain = EffectPreviewer.sample(all[0])
+        var plain = await EffectPreviewer.sample(all[0])
         plain.main.layers.sort { $0.startFrame < $1.startFrame }
         for i in 0..<2 { plain.main.layers[i].effects = []; plain.main.layers[i].transform = Transform(); plain.main.layers[i].startFrame = i * 30; plain.main.layers[i].durationFrames = 30; plain.main.layers[i].sourceStart = 0 }
         let before = try await r.render(plain, plain.main, frame: 12, settings: s), after = try await r.render(plain, plain.main, frame: 55, settings: s)
@@ -265,7 +265,7 @@ final class RenderTests: RenderTestCase {
             let shown = all.filter { $0.kind.level == level }
             var stills: [[CGImage]] = []
             for t in shown {
-                let p = EffectPreviewer.sample(t)
+                let p = await EffectPreviewer.sample(t)
                 let a = try await r.render(p, p.main, frame: 12, settings: s), b = try await r.render(p, p.main, frame: 55, settings: s)
                 XCTAssertLessThan(mean(a, before), 1, "\(t.name) changes the first clip outside its window")
                 XCTAssertLessThan(mean(b, after), 1.5, "\(t.name) changes the second clip outside its window")

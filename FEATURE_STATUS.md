@@ -2,7 +2,7 @@
 
 **Nothing here has been run on a physical iPhone or iPad.** Tests run on Linux and in the iPhone 16 Pro simulator on GitHub.
 
-**Test results for this version:** everything passes on build 13 (commit `6b80321`): 112 engine tests, 26 rendering tests (every effect, every transition, every style, the ten-second sample) and six interface tests (the auto editor, the fan edit style, recreating a reference edit, a finished export, the 3D tools and every screen).
+**Test results for this version:** everything passes on build 14 (commit `124c794`): 112 engine tests, 26 rendering tests (every effect, every transition, every style, the ten-second sample) and six interface tests (the auto editor, the fan edit style, recreating a reference edit, a finished export, the 3D tools and every screen).
 
 | Status | Meaning |
 | --- | --- |
@@ -41,7 +41,7 @@
 | --- | --- | --- |
 | 125 effects in 13 suites | Tested | Each one has to change a moving test picture on the GPU. Whether it looks good was not measured |
 | 64 transitions in three levels (simple, advanced, 3D), 663 transition presets | Tested | Every kind has to leave both clips untouched outside its own time and look different from a cut in the middle. The presets are the 64 kinds in several directions, speeds and strengths |
-| Moving previews in the transition browser | Not device-tested | Still pictures if Reduce Motion is on |
+| Transition browser by level, with moving previews | Tested | An interface test opens it, filters 3D and adds a cube between two clips. Still pictures if Reduce Motion is on; that part has no test |
 | Velocity, shake and colour presets | Tested | 117, 126 and 126. **These are variations of 13, 14 and 42 recipes** |
 | Optical-flow slow motion, vector motion blur | Experimental | Uses Apple's flow on a device and the app's own in the simulator. Fast or overlapping movement can tear |
 | `.cube` LUTs | Tested | 3D tables only |

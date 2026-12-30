@@ -95,6 +95,21 @@ final class WorkflowUITests: XCTestCase {
         wait(app.staticTexts["measured match"].firstMatch, 300, "measuring"); shot("score")
         app.descendants(matching: .any)["Compare side by side"].firstMatch.tap(); sleep(2); shot("compare")
         app.navigationBars.buttons.firstMatch.tap(); tap("openTimeline"); sleep(2); shot("reconstructed-timeline")
+
+        // The clips follow each other, so a transition can go between them.
+        let clip = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Clip 2'")).firstMatch
+        XCTAssertTrue(clip.waitForExistence(timeout: 10)); clip.tap()
+        tap("tab-effects")
+        let add = find("addTransition")
+        var n = 0
+        while !(add.exists && add.isHittable) && n < 8 { app.collectionViews.firstMatch.swipeUp(); n += 1 }
+        XCTAssertTrue(add.exists, "no transition offered"); add.tap()
+        XCTAssertTrue(find("transition-crossfade").waitForExistence(timeout: 20)); sleep(4); shot("transitions")
+        tap("group-3D"); sleep(4); shot("transitions-3d")
+        tap("transition-cube")
+        XCTAssertTrue(find("transition-cube").waitForNonExistence(timeout: 20), "the browser closes")
+        sleep(1); shot("transition-added")
+        XCTAssertFalse(app.alerts["Something went wrong"].exists)
     }
 
     func testWorkspacesOpen() {

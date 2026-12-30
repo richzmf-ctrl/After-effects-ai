@@ -144,7 +144,7 @@ struct BrowserScaffold<Content: View>: View {
         }
     }
     private func chip(_ t: String, _ v: String?) -> some View {
-        Button(t) { group = v }.buttonStyle(.bordered).controlSize(.small).tint(group == v ? Theme.accent : .gray).accessibilityAddTraits(group == v ? .isSelected : [])
+        Button(t) { group = v }.buttonStyle(.bordered).controlSize(.small).tint(group == v ? Theme.accent : .gray).accessibilityAddTraits(group == v ? .isSelected : []).accessibilityIdentifier("group-\(t)")
     }
 }
 

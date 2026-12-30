@@ -2,7 +2,7 @@
 
 **Nothing here has been run on a physical iPhone or iPad.** Tests run on Linux and in the iPhone 16 Pro simulator on GitHub.
 
-**Test results for this version:** everything passes on build 10 (commit `50a19b6`): 97 engine tests, 25 rendering tests (every effect, every style, the ten-second sample) and five interface tests (the auto editor, recreating a reference edit, a finished export, the 3D tools and every screen).
+**Test results for this version:** everything passes on build 13 (commit `6b80321`): 112 engine tests, 26 rendering tests (every effect, every transition, every style, the ten-second sample) and six interface tests (the auto editor, the fan edit style, recreating a reference edit, a finished export, the 3D tools and every screen).
 
 | Status | Meaning |
 | --- | --- |
